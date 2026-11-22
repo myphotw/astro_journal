@@ -57,6 +57,17 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Apply MSVC compatibility settings to the plugin targets after they exist.
+if(MSVC)
+  if(TARGET connectivity_plus_plugin)
+    target_compile_options(connectivity_plus_plugin PRIVATE /utf-8)
+  endif()
+  if(TARGET permission_handler_windows_plugin)
+    target_compile_definitions(permission_handler_windows_plugin PRIVATE
+      _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+  endif()
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can

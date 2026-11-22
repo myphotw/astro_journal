@@ -20,6 +20,7 @@ class CatalogObjectCard extends StatelessWidget {
     this.thumbnailPath,
     this.equipmentChips = const CatalogEquipmentChips(),
     this.footerText,
+    this.photoCount,
   });
 
   final CatalogObject object;
@@ -29,6 +30,7 @@ class CatalogObjectCard extends StatelessWidget {
 
   /// 카드 우측 하단 추가 정보 (예: 계절별 촬영 대상의 최적 월).
   final String? footerText;
+  final int? photoCount;
 
   bool get _hasConstellation {
     final value = object.displayConstellation.trim();
@@ -139,6 +141,12 @@ class CatalogObjectCard extends StatelessWidget {
                                 ),
                               ],
                             ),
+                            if (photoCount case final count?)
+                              _CatalogBadge(
+                                label: '사진 $count장',
+                                color: pc ? PcDesign.accent : AppColors.solar,
+                                onDarkBackground: hasThumb,
+                              ),
                             if (footerText != null &&
                                 footerText!.isNotEmpty) ...[
                               const SizedBox(height: 4),

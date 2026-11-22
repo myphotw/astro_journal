@@ -45,15 +45,26 @@ class ShootingPlanActionButton extends StatelessWidget {
       return OutlinedButton(
         onPressed: onToggle,
         style: OutlinedButton.styleFrom(
-          minimumSize: compact ? const Size(0, 32) : null,
-          padding: compact ? const EdgeInsets.symmetric(horizontal: 8) : null,
+          minimumSize: compact ? const Size(0, 30) : null,
+          tapTargetSize: compact ? MaterialTapTargetSize.shrinkWrap : null,
+          padding: compact
+              ? const EdgeInsets.symmetric(horizontal: 6, vertical: 3)
+              : null,
+          textStyle: compact
+              ? const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)
+              : null,
           backgroundColor: isPlanned ? PcDesign.card : PcDesign.raised,
           foregroundColor: isScheduled ? PcDesign.muted : PcDesign.text,
           side: BorderSide(
             color: isPlanned ? PcDesign.border : PcDesign.accent,
           ),
         ),
-        child: Text(label, textAlign: TextAlign.center),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          maxLines: compact ? 1 : null,
+          overflow: compact ? TextOverflow.ellipsis : null,
+        ),
       );
     }
     return Material(

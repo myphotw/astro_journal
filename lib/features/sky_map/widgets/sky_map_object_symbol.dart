@@ -16,7 +16,19 @@ enum SkyMapObjectSymbolKind {
   globularCluster,
   nebula,
   planetaryNebula,
-  point,
+  point;
+
+  Color get paletteColor => switch (this) {
+    sun => SkyMapVisualStyle.sun,
+    moon => SkyMapVisualStyle.moon,
+    planet => SkyMapVisualStyle.planet,
+    galaxy => SkyMapVisualStyle.galaxy,
+    openCluster => SkyMapVisualStyle.openCluster,
+    globularCluster => SkyMapVisualStyle.globularCluster,
+    nebula => SkyMapVisualStyle.nebula,
+    planetaryNebula => SkyMapVisualStyle.planetaryNebula,
+    point => SkyMapVisualStyle.pointObject,
+  };
 }
 
 /// 범례와 동일한 천체 종류 필터.
@@ -182,70 +194,61 @@ abstract final class SkyMapObjectSymbolPainter {
           stroke,
         );
       case SkyMapObjectSymbolKind.galaxy:
-        // 채워진 타원
-        final rect = Rect.fromCenter(
-          center: center,
-          width: size * 1.4,
-          height: size * 0.72,
+        // An inclined, narrow ellipse with a bright core.
+        canvas.save();
+        canvas.translate(center.dx, center.dy);
+        canvas.rotate(-math.pi / 6);
+        final ellipse = Rect.fromCenter(
+          center: Offset.zero,
+          width: size * 1.18,
+          height: size * 0.42,
         );
-        canvas.drawOval(rect, solidFill);
+        canvas.drawOval(ellipse, lightFill);
+        canvas.drawOval(ellipse, stroke);
+        canvas.drawCircle(Offset.zero, size * 0.12, solidFill);
+        canvas.restore();
       case SkyMapObjectSymbolKind.openCluster:
-        // 테두리 사각형 (범위 원과 구분)
-        final half = size * 0.38;
-        final rect = Rect.fromCenter(
-          center: center,
-          width: half * 2,
-          height: half * 2,
-        );
-        canvas.drawRect(rect, lightFill);
-        canvas.drawRect(rect, stroke);
+        // Separate stars, without a geometric enclosure.
+        for (final point in const [
+          Offset(-0.34, 0.22),
+          Offset(-0.12, -0.32),
+          Offset(0.32, -0.12),
+          Offset(0.20, 0.32),
+        ]) {
+          canvas.drawCircle(center + point * size, size * 0.135, solidFill);
+        }
       case SkyMapObjectSymbolKind.globularCluster:
-        final rOuter = size * 0.45;
-        final rInner = size * 0.22;
-        canvas.drawCircle(center, rOuter, lightFill);
-        canvas.drawCircle(center, rOuter, stroke);
-        canvas.drawCircle(center, rInner, stroke);
+        // A closed disk with a concentrated, conspicuous core.
+        canvas.drawCircle(center, size * 0.44, lightFill);
+        canvas.drawCircle(center, size * 0.44, stroke);
+        canvas.drawCircle(center, size * 0.20, solidFill);
       case SkyMapObjectSymbolKind.nebula:
-        // 채워진 마름모
-        final half = size * 0.42;
-        final path = Path()
-          ..moveTo(center.dx, center.dy - half)
-          ..lineTo(center.dx + half, center.dy)
-          ..lineTo(center.dx, center.dy + half)
-          ..lineTo(center.dx - half, center.dy)
+        // A filled, three-lobed cloud, distinct from enclosed round symbols.
+        canvas.save();
+        canvas.translate(center.dx, center.dy);
+        canvas.scale(size);
+        final cloud = Path()
+          ..moveTo(-0.42, 0.32)
+          ..cubicTo(-0.67, 0.32, -0.6, -0.18, -0.32, -0.20)
+          ..cubicTo(-0.28, -0.57, 0.19, -0.59, 0.26, -0.21)
+          ..cubicTo(0.64, -0.29, 0.68, 0.33, 0.38, 0.33)
           ..close();
-        canvas.drawPath(path, solidFill);
+        canvas.drawPath(cloud, solidFill);
+        canvas.restore();
       case SkyMapObjectSymbolKind.planetaryNebula:
-        _drawStar(canvas, center, size * 0.5, solidFill, stroke);
+        // Hollow ring with horizontal handles; no filled center.
+        canvas.drawCircle(center, size * 0.31, stroke);
+        for (final sign in const [-1.0, 1.0]) {
+          canvas.drawLine(
+            center + Offset(sign * size * 0.35, 0),
+            center + Offset(sign * size * 0.58, 0),
+            stroke,
+          );
+        }
       case SkyMapObjectSymbolKind.point:
         final r = size * 0.28;
         canvas.drawCircle(center, r, solidFill);
     }
-  }
-
-  static void _drawStar(
-    Canvas canvas,
-    Offset center,
-    double radius,
-    Paint fill,
-    Paint stroke,
-  ) {
-    const points = 5;
-    final path = Path();
-    for (var i = 0; i < points * 2; i++) {
-      final r = i.isEven ? radius : radius * 0.42;
-      final angle = -math.pi / 2 + i * math.pi / points;
-      final x = center.dx + r * math.cos(angle);
-      final y = center.dy + r * math.sin(angle);
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
-    }
-    path.close();
-    canvas.drawPath(path, fill);
-    canvas.drawPath(path, stroke);
   }
 }
 
@@ -355,7 +358,7 @@ class _SkyMapSymbolLegendState extends State<SkyMapSymbolLegend> {
   }
 
   Widget _legendEntry(SkyMapObjectSymbolKind kind, String label) {
-    final color = _colorForKind(kind);
+    final color = kind.paletteColor;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -373,16 +376,4 @@ class _SkyMapSymbolLegendState extends State<SkyMapSymbolLegend> {
       ],
     );
   }
-
-  Color _colorForKind(SkyMapObjectSymbolKind kind) => switch (kind) {
-    SkyMapObjectSymbolKind.sun => SkyMapVisualStyle.sun,
-    SkyMapObjectSymbolKind.moon => SkyMapVisualStyle.moon,
-    SkyMapObjectSymbolKind.planet => SkyMapVisualStyle.planet,
-    SkyMapObjectSymbolKind.galaxy => SkyMapVisualStyle.galaxy,
-    SkyMapObjectSymbolKind.openCluster => SkyMapVisualStyle.openCluster,
-    SkyMapObjectSymbolKind.globularCluster => SkyMapVisualStyle.globularCluster,
-    SkyMapObjectSymbolKind.nebula => SkyMapVisualStyle.nebula,
-    SkyMapObjectSymbolKind.planetaryNebula => SkyMapVisualStyle.planetaryNebula,
-    SkyMapObjectSymbolKind.point => SkyMapVisualStyle.pointObject,
-  };
 }

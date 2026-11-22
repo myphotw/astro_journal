@@ -51,8 +51,8 @@ class CatalogViewModel extends ChangeNotifier {
     this._catalogFavorites,
     this._displayPreferences,
   ) : _displayScope = _displayPreferences == null
-           ? CatalogDisplayScope.famous
-           : CatalogDisplayScope.all {
+          ? CatalogDisplayScope.famous
+          : CatalogDisplayScope.all {
     _captureProjection?.addListener(_onCaptureProjectionChanged);
     _lastFavoriteIds = _catalogFavorites?.favoriteIds ?? const {};
     _catalogFavorites?.addListener(_onFavoritesChanged);
@@ -83,6 +83,71 @@ class CatalogViewModel extends ChangeNotifier {
 
   /// 천체 ID → 가장 최근 촬영 사진 경로
   final Map<String, String> _thumbnailMap = {};
+  Map<String, int> _registeredPhotoCounts = const {};
+  int _photoCountGeneration = 0;
+  final _captureIdentity = CatalogCaptureIdentityResolver(
+    CatalogSearchService(),
+  );
+
+  int registeredPhotoCountFor(CatalogObject object) =>
+      _registeredPhotoCounts[CatalogThumbnailResolver.normalizeCanonicalId(
+        object.effectivePrimaryId,
+      )] ??
+      0;
+
+  bool _replacePhotoCounts(List<ShootingRecord> records) {
+    final exactIds = {
+      for (final object in _allObjects) object.id.trim().toLowerCase(): object,
+    };
+    final targets = <String, String?>{};
+    final seen = <String>{};
+    final counts = <String, int>{};
+    for (final record in records) {
+      if (record.photoUri?.trim().isNotEmpty != true || !seen.add(record.id)) {
+        continue;
+      }
+      final target = targets.putIfAbsent(record.celestialObjectId, () {
+        final resolved = _captureIdentity.resolve(
+          record.celestialObjectId,
+          _allObjects,
+          exactByLowerId: exactIds,
+        );
+        return resolved == null
+            ? null
+            : CatalogThumbnailResolver.normalizeCanonicalId(
+                resolved.effectivePrimaryId,
+              );
+      });
+      if (target != null) {
+        counts.update(target, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    if (mapEquals(_registeredPhotoCounts, counts)) return false;
+    _registeredPhotoCounts = counts;
+    return true;
+  }
+
+  /// Receives the same unfiltered, reconciled repository result when Gallery
+  /// reloads after registration or a standard Gallery refresh.
+  void acceptRegisteredPhotoRecords(List<ShootingRecord> records) {
+    if (_allObjects.isEmpty) return;
+    _photoCountGeneration++;
+    if (_replacePhotoCounts(records)) notifyListeners();
+  }
+
+  /// A record mutation may not cause a full Gallery load (e.g. a delete).
+  Future<void> refreshRegisteredPhotoCounts() async {
+    if (_allObjects.isEmpty) return;
+    final generation = ++_photoCountGeneration;
+    try {
+      final records = await _shootingRecordRepository.getAll();
+      if (generation == _photoCountGeneration && _replacePhotoCounts(records)) {
+        notifyListeners();
+      }
+    } catch (_) {
+      // Keep the previous valid counts if the canonical read fails.
+    }
+  }
 
   /// 천체 ID → 장비 Chip (일반 적합성 기준).
   final Map<String, CatalogEquipmentChips> _equipmentChipsMap = {};
@@ -103,6 +168,24 @@ class CatalogViewModel extends ChangeNotifier {
   CatalogDisplayScope get displayScope => _displayScope;
   Set<String>? get allowedSearchIds =>
       _displayScope == CatalogDisplayScope.famous ? _lastFavoriteIds : null;
+
+  Set<String>? _filteredSearchIds;
+
+  /// Search stays cross-catalog while respecting the active display filters.
+  Set<String>? get filteredSearchIds {
+    final scopedIds = allowedSearchIds;
+    if (_shootingFilter == ShootingFilter.all &&
+        _kindFilter == CatalogKindFilter.all) {
+      return scopedIds;
+    }
+    return _filteredSearchIds ??= {
+      for (final object in _allObjects)
+        if (object.isPrimaryCatalog &&
+            (scopedIds?.contains(object.id) ?? true) &&
+            _matchesPhotoAndKindFilters(object))
+          object.id,
+    };
+  }
 
   /// 탭/필터 없이 전체 목록 (검색용)
   List<CatalogObject> get allObjects => List.unmodifiable(_allObjects);
@@ -192,23 +275,45 @@ class CatalogViewModel extends ChangeNotifier {
       filtered = filtered.where((o) => o.catalog == _selectedTab);
     }
 
-    if (_shootingFilter == ShootingFilter.captured) {
-      filtered = filtered.where((o) => o.captured);
-    } else if (_shootingFilter == ShootingFilter.notCaptured) {
-      filtered = filtered.where((o) => !o.captured);
-    }
+    return CatalogObjectSorter.sort(
+      filtered.where(_matchesPhotoAndKindFilters),
+      _sortOrder,
+    );
+  }
 
-    if (_kindFilter != CatalogKindFilter.all) {
-      filtered = filtered.where(
-        (o) => _kindFilter.matches(o.resolvedObjectType),
-      );
+  bool _matchesPhotoAndKindFilters(CatalogObject object) {
+    if (_shootingFilter == ShootingFilter.captured && !object.captured ||
+        _shootingFilter == ShootingFilter.notCaptured && object.captured) {
+      return false;
     }
+    return _kindFilter == CatalogKindFilter.all ||
+        _kindFilter.matches(object.resolvedObjectType);
+  }
 
-    return CatalogObjectSorter.sort(filtered, _sortOrder);
+  CatalogDisplayScope get _defaultDisplayScope => _displayPreferences == null
+      ? CatalogDisplayScope.famous
+      : CatalogDisplayScope.all;
+
+  bool get hasNonDefaultFilters =>
+      _shootingFilter != ShootingFilter.all ||
+      _kindFilter != CatalogKindFilter.all ||
+      _displayScope != _defaultDisplayScope;
+
+  void resetFilters() {
+    if (!hasNonDefaultFilters) return;
+    _shootingFilter = ShootingFilter.all;
+    _kindFilter = CatalogKindFilter.all;
+    if (_displayScope != _defaultDisplayScope) {
+      selectDisplayScope(_defaultDisplayScope);
+    } else {
+      _invalidateVisibleObjects();
+      notifyListeners();
+    }
   }
 
   void _invalidateVisibleObjects() {
     _visibleObjects = null;
+    _filteredSearchIds = null;
   }
 
   void selectDisplayScope(CatalogDisplayScope scope) {
@@ -233,7 +338,9 @@ class CatalogViewModel extends ChangeNotifier {
   ) async {
     final famous = await preferences.read(MobileDisplayScreen.catalog);
     if (_displayScopeSelected || famous == null) return;
-    _displayScope = famous ? CatalogDisplayScope.famous : CatalogDisplayScope.all;
+    _displayScope = famous
+        ? CatalogDisplayScope.famous
+        : CatalogDisplayScope.all;
     _invalidateVisibleObjects();
   }
 
@@ -280,8 +387,12 @@ class CatalogViewModel extends ChangeNotifier {
         await (_displayScopeRestore ??= _restoreDisplayScope(preferences));
       }
       final objects = await _catalogRepository.getAll(listOnly: true);
+      final photoCountGeneration = ++_photoCountGeneration;
       final records = await _shootingRecordRepository.getAll();
       _allObjects = objects;
+      if (photoCountGeneration == _photoCountGeneration) {
+        _replacePhotoCounts(records);
+      }
       _objectsRevision++;
       _invalidateVisibleObjects();
       _buildThumbnailMap(records, objects);

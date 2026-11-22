@@ -24,6 +24,7 @@ import 'package:astro_journal/features/season/view/season_planner_screen.dart';
 import 'package:astro_journal/features/season/viewmodel/season_planner_view_model.dart';
 import 'package:astro_journal/features/sky_map/viewmodel/sky_map_view_model.dart';
 import 'package:astro_journal/features/sky_map/widgets/sky_map_filter_sheet.dart';
+import 'package:astro_journal/features/sky_map/widgets/sky_map_object_symbol.dart';
 import 'package:astro_journal/services/catalog_search_service.dart';
 import 'package:astro_journal/services/catalog_favorite_controller.dart';
 import 'package:astro_journal/services/equipment/equipment_recommendation_service.dart';
@@ -147,6 +148,16 @@ SliverGridDelegateWithFixedCrossAxisCount _grid(WidgetTester tester) =>
 
 Finder _chip(String label) => find.widgetWithText(FilterChip, label);
 
+Future<void> _togglePanel(WidgetTester tester, String key) async {
+  final header = find.descendant(
+    of: find.byKey(Key(key)),
+    matching: find.byType(ListTile),
+  );
+  await tester.ensureVisible(header);
+  await tester.tap(header);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -182,6 +193,26 @@ void main() {
       final targetTile = find.byKey(
         const ValueKey('mobile-catalog-tile-NGC9999'),
       );
+      expect(
+        find.descendant(of: targetTile, matching: find.text('사진 0장')),
+        findsOneWidget,
+      );
+      final dates = DateTime.utc(2026);
+      vm.acceptRegisteredPhotoRecords([
+        for (final id in ['one', 'two'])
+          ShootingRecord(
+            id: id,
+            celestialObjectId: _target.id,
+            capturedAt: dates,
+            createdAt: dates,
+            photoUri: 'test-$id.jpg',
+          ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: targetTile, matching: find.text('사진 2장')),
+        findsOneWidget,
+      );
       final targetImage = find.descendant(
         of: targetTile,
         matching: find.byType(CatalogObjectImage),
@@ -196,6 +227,9 @@ void main() {
         Theme.of(tester.element(targetTile)).cardTheme.color,
         PcDesign.card,
       );
+      expect(_chip('은하'), findsNothing);
+      expect(find.text('필터 · 전체보기'), findsOneWidget);
+      await _togglePanel(tester, 'catalog-filter-panel');
       expect(_chip('은하'), findsOneWidget);
       expect(
         tester.getTopLeft(_chip('전체')).dy,
@@ -207,6 +241,8 @@ void main() {
       await tester.tap(_chip('은하'));
       await tester.pumpAndSettle();
       expect(vm.kindFilter, CatalogKindFilter.galaxy);
+      await _togglePanel(tester, 'catalog-filter-panel');
+      expect(find.text('필터 · 유명천체 · 은하'), findsOneWidget);
       await tester.tap(find.byTooltip('정렬'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('이름순'));
@@ -234,6 +270,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(restarted.displayScope, CatalogDisplayScope.famous);
       expect(find.byType(MobilePhotoTile), findsOneWidget);
+      await _togglePanel(tester, 'catalog-filter-panel');
       await tester.tap(find.text('전체보기'));
       await tester.pumpAndSettle();
       expect(restarted.displayScope, CatalogDisplayScope.all);
@@ -264,8 +301,10 @@ void main() {
         child: const MaterialApp(home: CatalogScreen()),
       ),
     );
+    await _togglePanel(tester, 'catalog-filter-panel');
     await tester.tap(find.text('유명천체'));
     await tester.pumpAndSettle();
+    await _togglePanel(tester, 'catalog-filter-panel');
     await tester.tap(find.byTooltip('천체 검색'));
     await tester.pump();
     tester.view.viewInsets = const FakeViewPadding(bottom: 310);
@@ -274,11 +313,21 @@ void main() {
     await tester.pumpAndSettle();
     final results = find.byType(InlineCatalogSearchResults);
     expect(find.text('검색 결과가 없습니다.'), findsOneWidget);
+    await _togglePanel(tester, 'catalog-filter-panel');
+    await tester.ensureVisible(find.text('전체보기'));
     await tester.tap(find.text('전체보기'));
     await tester.pumpAndSettle();
     expect(
       find.descendant(of: results, matching: find.byType(ListTile)),
       findsOneWidget,
+    );
+    await tester.ensureVisible(_chip('성운'));
+    await tester.tap(_chip('성운'));
+    await tester.pumpAndSettle();
+    expect(find.text('검색 결과가 없습니다.'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      'NGC9999',
     );
     await tester.tap(find.byTooltip('검색 닫기'));
     await tester.pumpAndSettle();
@@ -345,6 +394,7 @@ void main() {
     await tester.pumpAndSettle();
     final count = tester.widget<Text>(find.text('2'));
     expect(count.style?.color, PcDesign.background);
+    await _togglePanel(tester, 'gallery-filter-panel');
     await tester.tap(_chip('은하'));
     await tester.pumpAndSettle();
     expect(vm.categoryFilter, GalleryObjectCategory.galaxy);
@@ -360,18 +410,43 @@ void main() {
 
     tester.view.physicalSize = const Size(320, 400);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('필터'));
+    final location = find.byKey(const Key('gallery-location-filter'));
+    await tester.ensureVisible(location);
+    await tester.tap(location);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('장소'));
-    await tester.pumpAndSettle();
-    final place = find.widgetWithText(ListTile, '집');
+    final place = find.widgetWithText(PopupMenuItem<({String? location})>, '집');
     await tester.ensureVisible(place);
     await tester.tap(place);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('적용'));
-    await tester.tap(find.text('적용'));
-    await tester.pumpAndSettle();
     expect(vm.filterLocation, '집');
+    expect(find.text('적용'), findsNothing);
+    expect(find.text('시작 날짜'), findsNothing);
+    expect(_chip('성운+성단'), findsNothing);
+    await _togglePanel(tester, 'gallery-filter-panel');
+    expect(find.text('필터 · 은하 · 집'), findsOneWidget);
+    tester.view.physicalSize = const Size(820, 720);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('검색'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'NGC9999');
+    await tester.pumpAndSettle();
+    await _togglePanel(tester, 'gallery-filter-panel');
+    final reset = find.descendant(
+      of: find.byKey(const Key('gallery-filter-panel')),
+      matching: find.text('필터 초기화'),
+    );
+    await tester.ensureVisible(reset);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(vm.filterLocation, isNull);
+    expect(vm.categoryFilter, GalleryObjectCategory.all);
+    expect(vm.searchQuery, 'NGC9999');
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'NGC9999',
+    );
+    expect(vm.viewMode, GalleryViewMode.byDate);
+    expect(vm.sortOrder, GallerySortOrder.oldestFirst);
     expect(tester.takeException(), isNull);
   });
 
@@ -460,6 +535,84 @@ void main() {
     expect(freshDesktop.filters.famousOnly, isFalse);
   });
 
+  testWidgets('sky sheet preserves selections on close, system back and drag', (
+    tester,
+  ) async {
+    _viewport(tester, 360, 720);
+    final sky = SkyMapViewModel(_Catalog(), _Equipment());
+    addTearDown(sky.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  showSkyMapFilterSheet(context: context, viewModel: sky),
+              child: const Text('성도 필터 열기'),
+            ),
+          ),
+        ),
+      ),
+    );
+    final open = find.text('성도 필터 열기');
+    final close = find.byTooltip('필터 닫기');
+    final allCatalogs = find.byKey(const Key('sky-map-catalog-all'));
+    final allTypes = find.byKey(const Key('sky-map-type-all'));
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(open);
+    expect(tester.widget<FilterChip>(allCatalogs).selected, isTrue);
+    expect(tester.widget<FilterChip>(allTypes).selected, isTrue);
+    await tap(_chip('NGC'));
+    expect(sky.filters.catalogs, {CatalogType.ngc});
+    await tap(_chip('NGC'));
+    expect(tester.widget<FilterChip>(allCatalogs).selected, isTrue);
+    await tap(_chip('NGC'));
+    await tap(_chip('은하'));
+    expect(sky.filters.objectTypes, {SkyMapObjectTypeFilter.galaxy});
+    await tap(_chip('은하'));
+    expect(tester.widget<FilterChip>(allTypes).selected, isTrue);
+    await tap(_chip('은하'));
+    await tap(find.widgetWithText(SwitchListTile, '태양계'));
+    expect(sky.filters.showSolarSystem, isFalse);
+    expect(sky.filters.catalogs, {CatalogType.ngc});
+    expect(sky.filters.objectTypes, {SkyMapObjectTypeFilter.galaxy});
+
+    await tap(close);
+    expect(close, findsNothing);
+    await tap(open);
+    expect(tester.widget<FilterChip>(_chip('NGC')).selected, isTrue);
+    expect(tester.widget<FilterChip>(_chip('은하')).selected, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(close, findsNothing);
+
+    await tap(open);
+    final sheet = tester.getRect(find.byType(BottomSheet));
+    await tester.flingFrom(
+      Offset(sheet.center.dx, sheet.top + 14),
+      Offset(0, sheet.height * 0.7),
+      1200,
+    );
+    await tester.pumpAndSettle();
+    expect(close, findsNothing);
+    expect(sky.filters.catalogs, {CatalogType.ngc});
+
+    await tap(open);
+    await tap(find.text('유명천체'));
+    expect(sky.filters.catalogs, isEmpty);
+    expect(sky.filters.objectTypes, isEmpty);
+    await tap(find.text('일반'));
+    expect(tester.widget<FilterChip>(allCatalogs).selected, isTrue);
+    expect(tester.widget<FilterChip>(allTypes).selected, isTrue);
+    expect(sky.filters.showSolarSystem, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('planner wraps months and seasons while keeping selection', (
     tester,
   ) async {
@@ -529,6 +682,18 @@ void main() {
         PcDesign.isActive(tester.element(find.byType(CatalogObjectCard))),
         isTrue,
       );
+      expect(find.text('사진 0장'), findsOneWidget);
+      vm.acceptRegisteredPhotoRecords([
+        ShootingRecord(
+          id: 'desktop-record',
+          celestialObjectId: 'M31',
+          photoUri: 'desktop-record.jpg',
+          capturedAt: DateTime.utc(2026),
+          createdAt: DateTime.utc(2026),
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('사진 1장'), findsOneWidget);
       await tester.tap(find.text('전체보기'));
       await tester.pumpAndSettle();
       expect(
@@ -650,6 +815,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(_grid(tester).crossAxisCount, 1);
+    await _togglePanel(tester, 'planner-filter-panel');
     await tester.ensureVisible(find.text('전체보기'));
     await tester.tap(find.text('전체보기'));
     await tester.pumpAndSettle();
@@ -658,6 +824,15 @@ void main() {
     await tester.tap(_chip('미촬영만'));
     await tester.pumpAndSettle();
     expect(planner.uncapturedOnly, isTrue);
+    await tester.ensureVisible(_chip('NGC'));
+    await tester.tap(_chip('NGC'));
+    await tester.pumpAndSettle();
+    expect(planner.catalogFilters, {CatalogType.ngc});
+    await tester.ensureVisible(_chip('NGC'));
+    await tester.tap(_chip('NGC'));
+    await tester.pumpAndSettle();
+    expect(planner.catalogFilters, isEmpty);
+    expect(tester.widget<FilterChip>(_chip('전체 카탈로그')).selected, isTrue);
     await tester.ensureVisible(_chip('12월'));
     await tester.tap(_chip('12월'));
     await tester.pumpAndSettle();

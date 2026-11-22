@@ -118,7 +118,9 @@ class SkyMapCompositePainter extends CustomPainter {
     CatalogObjectPainter(
       objects: objects,
       selectedId: selectedId,
-      showLabels: showLabels,
+      // Deep-sky labels set their own zoom/area budget. Keep the former
+      // zoom cutoff above for bright-star labels.
+      showLabels: true,
       viewHeightDeg: viewHeightDeg,
       occupiedLabels: occupiedLabels,
     ).paint(canvas, size);

@@ -7,6 +7,7 @@ import 'package:astro_journal/data/models/shooting_time_window.dart';
 import 'package:astro_journal/data/models/target_imaging_availability.dart';
 import 'package:astro_journal/shared/widgets/catalog_imaging_availability_section.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<void> _pumpAvailabilityWindow(
@@ -215,6 +216,195 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('wide day rows align after optional and multiline values', (
+    tester,
+  ) async {
+    const longReason = '등록한 관측지에서는 지평선 시야가 좁아 관측 가능 시간 동안 목표 고도에 도달하지 않습니다.';
+    final today = TargetImagingAvailability(
+      object: object,
+      referenceDate: DateTime(2026, 9, 3),
+      isAvailableTonight: false,
+      primaryReason: longReason,
+      minimumMinutes: 30,
+      recommendedMinutes: 90,
+      observableSeasonLabel: '9월 ~ 2월',
+      optimalSeasonLabel: '11월 ~ 1월',
+      tomorrow: TargetImagingAvailability(
+        object: object,
+        referenceDate: DateTime(2026, 9, 4),
+        isAvailableTonight: true,
+        recommendedMinutes: 65,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: CatalogImagingAvailabilitySection(
+              sites: sites,
+              selectedSite: sites.first,
+              availability: today,
+              isLoading: false,
+              onSelectSite: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Finder row(String day, String name) =>
+        find.byKey(Key('availability-$day-$name'));
+    Finder field(String day, String rowName, String text) =>
+        find.descendant(of: row(day, rowName), matching: find.text(text));
+    expect(row('today', 'minimum-duration'), findsOneWidget);
+    expect(row('tomorrow', 'minimum-duration'), findsNothing);
+    for (final fieldName in [
+      'recommended-duration',
+      'optimal-window',
+      'season',
+    ]) {
+      expect(
+        tester.getTopLeft(row('today', fieldName)).dy,
+        tester.getTopLeft(row('tomorrow', fieldName)).dy,
+      );
+    }
+    final todayValue = tester.getTopLeft(
+      field('today', 'recommended-duration', '90분'),
+    );
+    final tomorrowValue = tester.getTopLeft(
+      field('tomorrow', 'recommended-duration', '65분'),
+    );
+    expect(
+      tester.getTopLeft(field('today', 'reason', longReason)).dx,
+      todayValue.dx,
+    );
+    expect(
+      tester.getTopLeft(field('tomorrow', 'season', '9월 ~ 2월')).dx,
+      tomorrowValue.dx,
+    );
+    expect(
+      tester.getSize(find.text(longReason)).height,
+      greaterThan(tester.getSize(find.text('90분')).height * 2),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('observation window keeps first-line alignment after wrapping', (
+    tester,
+  ) async {
+    TargetImagingAvailability day(
+      DateTime date, {
+      TargetImagingAvailability? tomorrow,
+    }) => TargetImagingAvailability(
+      object: object,
+      referenceDate: date,
+      isAvailableTonight: true,
+      recommendation: RecommendationResult(
+        object: object,
+        reasons: const [],
+        season: '가을',
+        score: 80,
+        moonSeparation: 90,
+        observationWindow: ObjectObservationWindow(
+          currentAltitude: 35,
+          currentAzimuth: 180,
+          isCurrentlyVisible: true,
+          recommendStartTime: date.add(const Duration(hours: 23)),
+          observationEndTime: date.add(
+            const Duration(days: 1, hours: 1, minutes: 30),
+          ),
+        ),
+      ),
+      tomorrow: tomorrow,
+    );
+    final today = day(
+      DateTime(2026, 9, 3),
+      tomorrow: day(DateTime(2026, 9, 4)),
+    );
+
+    double baselineOf(Finder finder) {
+      final paragraph = tester.renderObject<RenderParagraph>(finder);
+      final painter = TextPainter(
+        text: paragraph.text,
+        textDirection: paragraph.textDirection,
+        textScaler: paragraph.textScaler,
+      )..layout(maxWidth: paragraph.size.width);
+      final baseline = painter.computeLineMetrics().first.baseline;
+      painter.dispose();
+      return tester.getTopLeft(finder).dy + baseline;
+    }
+
+    for (final (width, scale) in [(800.0, 0.85), (800.0, 1.0), (280.0, 1.5)]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: width,
+                  child: CatalogImagingAvailabilitySection(
+                    sites: sites,
+                    selectedSite: sites.first,
+                    availability: today,
+                    isLoading: false,
+                    onSelectSite: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final offsets = <double>[];
+      final baselines = <double>[];
+      for (final prefix in ['availability-today', 'availability-tomorrow']) {
+        final window = find.byKey(Key('$prefix-shooting-window'));
+        final status = find.byKey(Key('$prefix-status'));
+        final label = find.descendant(
+          of: window,
+          matching: find.text('관측 가능 시간 (고도·시야 기준)'),
+        );
+        final value = find.descendant(
+          of: window,
+          matching: find.text('23:00 ~ 다음 날 01:30'),
+        );
+        final otherValue = find.descendant(
+          of: status,
+          matching: find.text('가능'),
+        );
+        final lineHeight = tester.getSize(otherValue).height;
+        expect(
+          tester
+              .widget<Row>(
+                find.descendant(of: window, matching: find.byType(Row)),
+              )
+              .crossAxisAlignment,
+          CrossAxisAlignment.baseline,
+        );
+        expect(tester.getSize(label).height, greaterThan(lineHeight));
+        if (scale == 0.85) {
+          expect(tester.getSize(label).height, closeTo(lineHeight * 2, 1));
+        } else if (width < 600) {
+          expect(tester.getSize(value).height, greaterThan(lineHeight));
+        }
+        expect(baselineOf(value), closeTo(baselineOf(label), 0.01));
+        expect(tester.getTopLeft(value).dx, tester.getTopLeft(otherValue).dx);
+        offsets.add(tester.getTopLeft(value).dx - tester.getTopLeft(window).dx);
+        baselines.add(baselineOf(value));
+      }
+      expect(offsets.first, closeTo(offsets.last, 0.01));
+      if (width >= 600) expect(baselines.first, closeTo(baselines.last, 0.01));
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('shows an empty registered-site state independently', (
     tester,
   ) async {
@@ -363,10 +553,7 @@ void main() {
     );
 
     expect(
-      _textInAvailabilityRow(
-        'shooting-window',
-        '23:00 ~ 다음 날 01:30',
-      ),
+      _textInAvailabilityRow('shooting-window', '23:00 ~ 다음 날 01:30'),
       findsOneWidget,
     );
   });
@@ -387,10 +574,7 @@ void main() {
     );
 
     expect(
-      _textInAvailabilityRow(
-        'shooting-window',
-        '다음 날 02:00 ~ 05:10',
-      ),
+      _textInAvailabilityRow('shooting-window', '다음 날 02:00 ~ 05:10'),
       findsOneWidget,
     );
     expect(
@@ -398,10 +582,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      _textInAvailabilityRow(
-        'usable-duration',
-        '다음 날 02:00 ~ 05:10 · 190분',
-      ),
+      _textInAvailabilityRow('usable-duration', '다음 날 02:00 ~ 05:10 · 190분'),
       findsOneWidget,
     );
   });
@@ -419,10 +600,7 @@ void main() {
     );
 
     expect(
-      _textInAvailabilityRow(
-        'shooting-window',
-        '23:00 ~ 다음 날 01:30',
-      ),
+      _textInAvailabilityRow('shooting-window', '23:00 ~ 다음 날 01:30'),
       findsOneWidget,
     );
   });
@@ -440,10 +618,7 @@ void main() {
     );
 
     expect(
-      _textInAvailabilityRow(
-        'shooting-window',
-        '23:00 ~ 다음 날 01:30',
-      ),
+      _textInAvailabilityRow('shooting-window', '23:00 ~ 다음 날 01:30'),
       findsOneWidget,
     );
   });

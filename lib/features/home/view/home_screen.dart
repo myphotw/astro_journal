@@ -2098,6 +2098,7 @@ class _RecommendCompactCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final object = recommended.object;
+    final mobile = PcDesign.isMobileContent(context);
     final window = recommended.observationWindow;
     final assessment = recommended.imagingAssessment;
     final subtitle = CatalogObjectDisplayFormatter.subtitleText(object);
@@ -2140,10 +2141,22 @@ class _RecommendCompactCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      '#$rank · ${CatalogObjectDisplayFormatter.catalogTitle(object)}',
-                      style: Theme.of(context).textTheme.titleSmall
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                    _RecommendationTitleRow(
+                      title: Text(
+                        '#$rank · ${CatalogObjectDisplayFormatter.catalogTitle(object)}',
+                        maxLines: mobile ? 1 : null,
+                        overflow: mobile ? TextOverflow.ellipsis : null,
+                        style: Theme.of(context).textTheme.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      action: mobile && showPlanButton
+                          ? ShootingPlanActionButton(
+                              compact: true,
+                              isPlanned: isPlanned,
+                              isScheduled: isScheduled,
+                              onToggle: onTogglePlan,
+                            )
+                          : null,
                     ),
                     if (subtitle.isNotEmpty)
                       Text(
@@ -2167,7 +2180,7 @@ class _RecommendCompactCard extends StatelessWidget {
                           RecommendationImagingStatusChips(
                             assessment: assessment,
                           ),
-                        if (showPlanButton)
+                        if (showPlanButton && !mobile)
                           ShootingPlanActionButton(
                             compact: true,
                             isPlanned: isPlanned,
@@ -2195,6 +2208,31 @@ class _RecommendCompactCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _RecommendationTitleRow extends StatelessWidget {
+  const _RecommendationTitleRow({super.key, required this.title, this.action});
+
+  final Widget title;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final trailing = action;
+    if (trailing == null) return Row(children: [Expanded(child: title)]);
+    final scale = MediaQuery.textScalerOf(context).scale(11) / 11;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: title),
+        const SizedBox(width: 6),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: (108 * scale).clamp(108.0, 144.0)),
+          child: trailing,
+        ),
+      ],
     );
   }
 }
@@ -2435,6 +2473,14 @@ class _RecommendDetailSheet extends StatelessWidget {
       recommended.object.id,
     );
 
+    final canAdd = homeVm.canAddToShootingPlan(recommended.object.id);
+    final planAction = ShootingPlanActionButton(
+      isPlanned: isPlanned,
+      isScheduled: isScheduled,
+      compact: !pcDialog,
+      onToggle: () => homeVm.toggleTonightPlan(recommended.object.id),
+    );
+
     return DraggableScrollableSheet(
       expand: pcDialog,
       initialChildSize: pcDialog ? 1 : 0.6,
@@ -2464,19 +2510,19 @@ class _RecommendDetailSheet extends StatelessWidget {
               ),
               const SizedBox(height: AppTheme.spacingXl),
             ],
-            Row(
-              children: [
-                Text(
-                  CatalogObjectDisplayFormatter.catalogTitle(
-                    recommended.object,
-                  ),
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                  ),
+            _RecommendationTitleRow(
+              key: const Key('home-recommendation-detail-header'),
+              title: Text(
+                CatalogObjectDisplayFormatter.catalogTitle(recommended.object),
+                maxLines: pcDialog ? null : 1,
+                overflow: pcDialog ? null : TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 28,
+                  fontWeight: FontWeight.bold,
                 ),
-              ],
+              ),
+              action: !pcDialog && canAdd ? planAction : null,
             ),
             if (CatalogObjectDisplayFormatter.subtitleText(
               recommended.object,
@@ -2501,13 +2547,9 @@ class _RecommendDetailSheet extends StatelessWidget {
               const SizedBox(height: AppTheme.spacingSm),
               CatalogEquipmentChipsRow(chips: equipmentChips),
             ],
-            if (homeVm.canAddToShootingPlan(recommended.object.id)) ...[
+            if (pcDialog && canAdd) ...[
               const SizedBox(height: AppTheme.spacingSm),
-              ShootingPlanActionButton(
-                isPlanned: isPlanned,
-                isScheduled: isScheduled,
-                onToggle: () => homeVm.toggleTonightPlan(recommended.object.id),
-              ),
+              planAction,
             ],
             const SizedBox(height: AppTheme.spacingSm),
             SkyMapLocationButton(object: recommended.object),
@@ -2875,6 +2917,19 @@ class _RecommendListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (PcDesign.isMobileContent(context)) {
+      return _RecommendCompactCard(
+        recommended: recommended,
+        rank: rank,
+        onTap: onTap,
+        isPlanned: isPlanned,
+        isScheduled: isScheduled,
+        equipmentChips: equipmentChips,
+        userPhotoPath: userPhotoPath,
+        showPlanButton: showPlanButton,
+        onTogglePlan: onTogglePlan,
+      );
+    }
     final color = recommended.object.catalog.accentColor;
     final captured = recommended.object.captured;
     final w = recommended.observationWindow;

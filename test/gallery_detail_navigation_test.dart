@@ -1,11 +1,15 @@
 import 'package:astro_journal/data/models/catalog_object.dart';
+import 'package:astro_journal/data/models/exif_info.dart';
+import 'package:astro_journal/data/models/observation_site.dart';
 import 'package:astro_journal/data/models/shooting_record.dart';
 import 'package:astro_journal/data/repositories/catalog_repository.dart';
+import 'package:astro_journal/data/repositories/observation_site_repository.dart';
 import 'package:astro_journal/data/repositories/shooting_record_repository.dart';
 import 'package:astro_journal/features/gallery/view/gallery_detail_screen.dart';
 import 'package:astro_journal/features/gallery/viewmodel/gallery_detail_view_model.dart';
 import 'package:astro_journal/features/gallery/viewmodel/gallery_view_model.dart';
 import 'package:astro_journal/services/catalog_search_service.dart';
+import 'package:astro_journal/shared/widgets/photo_capture_location_text.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +17,144 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 void main() {
+  testWidgets(
+    'saving an existing record retains incomplete coordinates and original address',
+    (tester) async {
+      final records = _records(1);
+      records[0] = records[0].copyWith(
+        location: '기존 기록 위치명',
+        exif: const ExifInfo(
+          filename: 'old.jpg',
+          size: '',
+          date: '',
+          equipment: '',
+          focal: '',
+          fstop: '',
+          exposure: '',
+          iso: '',
+          resolution: '',
+          lat: 37.000000123,
+          locationName: '기존 촬영지',
+          address: '전라남도 구례군 산동면',
+        ),
+      );
+      await _pumpGalleryDetail(
+        tester,
+        records,
+        platform: TargetPlatform.android,
+      );
+      await tester.tap(
+        find.byWidgetPredicate((widget) => widget is PopupMenuButton),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('기록 수정'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byType(PhotoCaptureLocationFields),
+        240,
+        scrollable: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down &&
+              widget.physics is AlwaysScrollableScrollPhysics,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('주소: 전라남도 구례군 산동면'), findsOneWidget);
+      expect(find.textContaining('주소 검색'), findsNothing);
+      await tester.tap(find.text('저장'));
+      await tester.pumpAndSettle();
+      expect(find.text('저장되었습니다.'), findsOneWidget);
+      expect(records.single.exif?.address, '전라남도 구례군 산동면');
+      expect(records.single.exif?.lat, 37.000000123);
+      expect(records.single.exif?.lng, isNull);
+      expect(records.single.exif?.locationName, '기존 촬영지');
+      expect(records.single.location, '기존 기록 위치명');
+    },
+  );
+
+  testWidgets(
+    'switches a photo to a saved site without carrying its old address',
+    (tester) async {
+      final records = _records(1);
+      final original = records.single.copyWith(
+        location: '관측지 A',
+        exif: const ExifInfo(
+          filename: 'original.jpg',
+          size: '',
+          date: '',
+          equipment: '',
+          focal: '',
+          fstop: '',
+          exposure: '',
+          iso: '',
+          resolution: '',
+          locationName: '관측지 A',
+          address: '관측지 A 주소',
+          lat: 35,
+          lng: 127,
+        ),
+      );
+      records[0] = original;
+      final site = ObservationSite(
+        id: 'B',
+        name: '관측지 B',
+        latitude: 36.125,
+        longitude: 128.75,
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      await _pumpGalleryDetail(
+        tester,
+        records,
+        platform: TargetPlatform.android,
+        sites: _SavedSites(site),
+      );
+
+      await tester.tap(
+        find.byWidgetPredicate((widget) => widget is PopupMenuButton),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('기록 수정'));
+      await tester.pumpAndSettle();
+      final siteMenu = find.byKey(const Key('capture-site-menu'));
+      await tester.scrollUntilVisible(
+        siteMenu,
+        240,
+        scrollable: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down &&
+              widget.physics is AlwaysScrollableScrollPhysics,
+        ),
+      );
+      await tester.tap(siteMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('capture-site-B')));
+      await tester.pumpAndSettle();
+      expect(find.text('주소: 관측지 A 주소'), findsNothing);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, '관측지명'),
+        '직접 지정한 이름',
+      );
+      await tester.tap(find.text('저장'));
+      await tester.pumpAndSettle();
+      expect(find.text('저장되었습니다.'), findsOneWidget);
+
+      final saved = ShootingRecord.fromMap(records.single.toMap());
+      expect(saved.location, '직접 지정한 이름');
+      expect(saved.exif?.locationName, '직접 지정한 이름');
+      expect(saved.exif?.address, isNull);
+      expect(saved.exif?.addressIsCanonical, isTrue);
+      expect(saved.exif?.lat, 36.125);
+      expect(saved.exif?.lng, 128.75);
+      expect(saved.exif?.filename, 'original.jpg');
+      expect(original.exif?.address, '관측지 A 주소');
+      expect(site.name, '관측지 B');
+    },
+  );
+
   testWidgets('one photo hides desktop navigation and the filmstrip', (
     tester,
   ) async {
@@ -329,6 +471,7 @@ Future<GalleryDetailViewModel> _pumpGalleryDetail(
   WidgetTester tester,
   List<ShootingRecord> records, {
   required TargetPlatform platform,
+  ObservationSiteRepository? sites,
 }) async {
   final detail = GalleryDetailViewModel(records: records, initialIndex: 0);
   final gallery = GalleryViewModel(
@@ -343,6 +486,8 @@ Future<GalleryDetailViewModel> _pumpGalleryDetail(
       providers: [
         ChangeNotifierProvider<GalleryViewModel>.value(value: gallery),
         ChangeNotifierProvider<GalleryDetailViewModel>.value(value: detail),
+        if (sites != null)
+          Provider<ObservationSiteRepository>.value(value: sites),
       ],
       child: MaterialApp(
         theme: ThemeData(platform: platform),
@@ -377,6 +522,12 @@ class _RecordRepository extends Fake implements ShootingRecordRepository {
   Future<List<ShootingRecord>> getAll() async => records;
 
   @override
+  Future<void> update(ShootingRecord record) async {
+    final index = records.indexWhere((item) => item.id == record.id);
+    records[index] = record;
+  }
+
+  @override
   Future<ShootingRecord?> getById(String id) async {
     for (final record in records) {
       if (record.id == id) return record;
@@ -388,4 +539,15 @@ class _RecordRepository extends Fake implements ShootingRecordRepository {
 class _CatalogRepository extends Fake implements CatalogRepository {
   @override
   Future<List<CatalogObject>> getAll({bool listOnly = false}) async => const [];
+}
+
+class _SavedSites extends Fake implements ObservationSiteRepository {
+  _SavedSites(this.site);
+
+  final ObservationSite site;
+
+  @override
+  Future<List<ObservationSite>> list({bool includeDeleted = false}) async => [
+    site,
+  ];
 }

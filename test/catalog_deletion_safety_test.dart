@@ -1,5 +1,6 @@
 import 'package:astro_journal/core/constants/catalog_type.dart';
 import 'package:astro_journal/core/constants/database_constants.dart';
+import 'package:astro_journal/core/theme/app_theme.dart';
 import 'package:astro_journal/core/policies/catalog_deletion_policy.dart';
 import 'package:astro_journal/data/datasources/catalog_local_datasource.dart';
 import 'package:astro_journal/data/models/catalog_object.dart';
@@ -11,6 +12,7 @@ import 'package:astro_journal/data/repositories/equipment_repository.dart';
 import 'package:astro_journal/data/repositories/shooting_record_repository.dart';
 import 'package:astro_journal/features/catalog/view/catalog_detail_screen.dart';
 import 'package:astro_journal/features/catalog/viewmodel/catalog_detail_view_model.dart';
+import 'package:astro_journal/features/gallery/viewmodel/gallery_view_model.dart';
 import 'package:astro_journal/services/base_exposure_settings_service.dart';
 import 'package:astro_journal/services/equipment/equipment_recommendation_service.dart';
 import 'package:astro_journal/services/exposure_policy.dart';
@@ -18,6 +20,9 @@ import 'package:astro_journal/services/metadata_service.dart';
 import 'package:astro_journal/services/object_imaging_profile_provider.dart';
 import 'package:astro_journal/services/photo_registration_service.dart';
 import 'package:astro_journal/services/catalog_fts_service.dart';
+import 'package:astro_journal/services/catalog_search_service.dart';
+import 'package:astro_journal/services/target_photo_order_service.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -164,25 +169,25 @@ void main() {
           DatabaseConstants.colId: 'photo-1',
           DatabaseConstants.colLocalPath: 'photo.jpg',
         });
-      await db.insert(DatabaseConstants.tableSyncOutbox, {
+        await db.insert(DatabaseConstants.tableSyncOutbox, {
           DatabaseConstants.colId: 'outbox-1',
           'local_record_id': 'record-1',
-        'payload_json': '{"canonical_target_id":"$_customId"}',
-      });
-      await CatalogFtsService.rebuild(db);
+          'payload_json': '{"canonical_target_id":"$_customId"}',
+        });
+        await CatalogFtsService.rebuild(db);
 
-      final repository = CatalogRepositoryImpl(
-        dataSource: CatalogLocalDataSource(database: db),
-      );
-      expect(await repository.search('사용자 성운'), hasLength(1));
-      await repository.delete(_custom.id);
+        final repository = CatalogRepositoryImpl(
+          dataSource: CatalogLocalDataSource(database: db),
+        );
+        expect(await repository.search('사용자 성운'), hasLength(1));
+        await repository.delete(_custom.id);
 
-      expect(await repository.getAll(), isEmpty);
-      expect(await repository.search('사용자 성운'), isEmpty);
-      final retainedTarget = await repository.getById(_custom.id);
-      expect(retainedTarget, isNotNull);
-      expect(retainedTarget!.isDeleted, isTrue);
-      expect(retainedTarget.canDelete, isFalse);
+        expect(await repository.getAll(), isEmpty);
+        expect(await repository.search('사용자 성운'), isEmpty);
+        final retainedTarget = await repository.getById(_custom.id);
+        expect(retainedTarget, isNotNull);
+        expect(retainedTarget!.isDeleted, isTrue);
+        expect(retainedTarget.canDelete, isFalse);
         expect(retainedTarget.name, _custom.name);
         expect(
           await db.query(DatabaseConstants.tableShootingRecords),
@@ -193,6 +198,172 @@ void main() {
       },
     );
   });
+
+  for (final desktop in [false, true]) {
+    testWidgets(
+      'catalog ${desktop ? 'mouse' : 'long press'} drag saves the shared order without changing date groups',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 1000);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        var rejectWrite = false;
+        final photoOrder = TargetPhotoOrderService(
+          writeOrder: (prefs, key, value) async =>
+              rejectWrite ? false : prefs.setString(key, value),
+        );
+        addTearDown(photoOrder.dispose);
+        final catalog = _MemoryCatalog([_messier]);
+        final base = _record(catalogId: _messier.id);
+        final first = base.copyWith(id: 'first');
+        final second = base.copyWith(
+          id: 'second',
+          capturedAt: DateTime.utc(2026, 8, 25),
+        );
+        final records = _MemoryRecords([first, second]);
+        final detail = _viewModel(
+          _messier,
+          catalog,
+          records,
+          photoOrder: photoOrder,
+        );
+        final gallery = GalleryViewModel(
+          records,
+          catalog,
+          CatalogSearchService(),
+          photoOrder: photoOrder,
+        );
+        addTearDown(detail.dispose);
+        addTearDown(gallery.dispose);
+        await gallery.load();
+        await _pumpDetail(tester, detail, desktop: desktop);
+        expect(detail.records.map((r) => r.id), ['second', 'first']);
+        var galleryUpdates = 0;
+        gallery.addListener(() => galleryUpdates++);
+        final firstRow = find.byKey(const Key('catalog-photo-row-first'));
+        final secondRow = find.byKey(const Key('catalog-photo-row-second'));
+        final listScroll = find.descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
+        );
+        Future<void> scrollToRows() async {
+          await tester.scrollUntilVisible(
+            firstRow,
+            220,
+            scrollable: listScroll,
+          );
+          await tester.ensureVisible(secondRow);
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> move(Finder from, Finder to) async {
+          final distance = tester.getCenter(to).dy - tester.getCenter(from).dy;
+          if (desktop) {
+            await tester.drag(
+              from,
+              Offset(0, distance * 0.9),
+              kind: PointerDeviceKind.mouse,
+            );
+          } else {
+            final gesture = await tester.startGesture(tester.getCenter(from));
+            await tester.pump(
+              kLongPressTimeout + const Duration(milliseconds: 50),
+            );
+            await gesture.moveBy(Offset(0, distance * 0.9));
+            await tester.pump();
+            await gesture.up();
+          }
+          await tester.pumpAndSettle();
+        }
+
+        await scrollToRows();
+        expect(find.byTooltip('사진 순서 변경'), findsNothing);
+        if (!desktop) {
+          final position = tester.state<ScrollableState>(listScroll).position;
+          final before = position.pixels;
+          await tester.drag(secondRow, const Offset(0, 124));
+          await tester.pumpAndSettle();
+          expect(position.pixels, lessThan(before));
+          expect(photoOrder.revision, 0);
+          await scrollToRows();
+        }
+        expect(secondRow.hitTestable(), findsOneWidget);
+        await move(secondRow, firstRow);
+        expect(
+          tester.getTopLeft(firstRow).dy,
+          lessThan(tester.getTopLeft(secondRow).dy),
+        );
+
+        expect(detail.records.map((r) => r.id), ['first', 'second']);
+        expect(gallery.targetGroups.single.records.map((r) => r.id), [
+          'first',
+          'second',
+        ]);
+        expect(galleryUpdates, 1);
+        expect(gallery.recordsGroupedByDate.map((d) => d.records.single.id), [
+          'second',
+          'first',
+        ]);
+
+        rejectWrite = true;
+        await move(firstRow, secondRow);
+        expect(find.text('순서를 저장하지 못했습니다. 기존 순서는 유지됩니다.'), findsOneWidget);
+        expect(detail.records.map((r) => r.id), ['first', 'second']);
+        expect(photoOrder.revision, 1);
+        expect(galleryUpdates, 1);
+
+        final reopenedOrder = TargetPhotoOrderService();
+        addTearDown(reopenedOrder.dispose);
+        final reopened = _viewModel(
+          _messier,
+          catalog,
+          records,
+          photoOrder: reopenedOrder,
+        );
+        addTearDown(reopened.dispose);
+        await reopened.load();
+        expect(reopened.records.map((r) => r.id), ['first', 'second']);
+
+        final added = base.copyWith(
+          id: 'added',
+          capturedAt: DateTime.utc(2026, 8, 26),
+        );
+        records.records.add(added);
+        await reopened.load();
+        await gallery.load();
+        expect(reopened.records.map((r) => r.id), ['first', 'second', 'added']);
+        expect(gallery.targetGroups.single.records.map((r) => r.id), [
+          'first',
+          'second',
+          'added',
+        ]);
+        await records.delete('first');
+        await reopened.load();
+        await gallery.load();
+        expect(reopened.records.map((r) => r.id), ['second', 'added']);
+        expect(gallery.targetGroups.single.records.map((r) => r.id), [
+          'second',
+          'added',
+        ]);
+        expect(gallery.recentPhotoRecords.map((r) => r.id), [
+          'added',
+          'second',
+        ]);
+        await records.delete('second');
+        await reopened.load();
+        await _pumpDetail(tester, reopened, desktop: desktop);
+        expect(reopened.records.single.id, 'added');
+        expect(
+          find.byKey(const Key('catalog-inline-photo-order')),
+          findsNothing,
+        );
+      },
+    );
+  }
 
   group('Catalog Detail layered safeguards', () {
     test(
@@ -261,8 +432,9 @@ ShootingRecord _record({required String catalogId}) => ShootingRecord(
 CatalogDetailViewModel _viewModel(
   CatalogObject object,
   CatalogRepository catalog,
-  ShootingRecordRepository records,
-) {
+  ShootingRecordRepository records, {
+  TargetPhotoOrderService? photoOrder,
+}) {
   return CatalogDetailViewModel(
     object,
     records,
@@ -274,15 +446,18 @@ CatalogDetailViewModel _viewModel(
     BaseExposureSettingsService(),
     const ObjectImagingProfileProvider(),
     const ExposurePolicy(),
+    photoOrder: photoOrder,
   );
 }
 
 Future<void> _pumpDetail(
   WidgetTester tester,
-  CatalogDetailViewModel viewModel,
-) async {
+  CatalogDetailViewModel viewModel, {
+  bool desktop = false,
+}) async {
   await tester.pumpWidget(
     MaterialApp(
+      theme: desktop ? AppTheme.pcDark : null,
       home: ChangeNotifierProvider.value(
         value: viewModel,
         child: const CatalogDetailScreen(),

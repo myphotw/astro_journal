@@ -6,6 +6,7 @@ import 'package:astro_journal/data/models/astronomy_event.dart';
 import 'package:astro_journal/data/models/catalog_equipment_chips.dart';
 import 'package:astro_journal/data/models/catalog_object.dart';
 import 'package:astro_journal/data/models/equipment.dart';
+import 'package:astro_journal/data/models/equipment_recommendation.dart';
 import 'package:astro_journal/data/models/imaging_suitability_assessment.dart';
 import 'package:astro_journal/data/models/observation_context.dart';
 import 'package:astro_journal/data/models/observation_site.dart';
@@ -26,6 +27,7 @@ import 'package:astro_journal/shared/widgets/app_file_image.dart';
 import 'package:astro_journal/shared/widgets/observatory_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -37,23 +39,26 @@ const _equipment = Equipment(
   focalLengthMm: 250,
 );
 
-RecommendationResult _result(int number) => RecommendationResult(
-  object: CatalogObject(
-    id: 'NGC$number',
-    name: '한국어가 포함된 매우 긴 촬영 대상 이름 $number',
-    number: number,
-    catalog: CatalogType.ngc,
-    type: '은하',
-    constellation: '-',
-    ra: '-',
-    dec: '-',
-    magnitude: '-',
-  ),
-  reasons: const [],
-  season: '촬영 시기',
-  score: 75,
-  moonSeparation: 54,
-);
+RecommendationResult _result(int number, {bool longTitle = false}) =>
+    RecommendationResult(
+      object: CatalogObject(
+        id: 'NGC$number',
+        name: longTitle
+            ? '아주 긴 이름을 가진 천체의 표시 코드가 반드시 한 줄에서 말줄임되어야 하는 테스트 대상 $number'
+            : '한국어가 포함된 매우 긴 촬영 대상 이름 $number',
+        number: number,
+        catalog: longTitle ? CatalogType.star : CatalogType.ngc,
+        type: '은하',
+        constellation: '-',
+        ra: '-',
+        dec: '-',
+        magnitude: '-',
+      ),
+      reasons: const [],
+      season: '촬영 시기',
+      score: 75,
+      moonSeparation: 54,
+    );
 
 class _Sites extends Fake implements ObservationSiteRepository {
   @override
@@ -166,6 +171,10 @@ class _Home extends ChangeNotifier implements HomeViewModel {
   bool isScheduled(String objectId) => plan.contains(objectId);
   @override
   bool canAddToShootingPlan(String objectId) => true;
+  @override
+  TodayEquipmentRecommendation? todayEquipmentRecommendationFor(
+    String objectId,
+  ) => null;
   @override
   String? userPhotoFor(CatalogObject object) => null;
   @override
@@ -483,6 +492,18 @@ void main() {
 
       final buttons = find.byType(ShootingPlanActionButton);
       expect(buttons, findsNWidgets(2));
+      final firstCard = find.byKey(const Key('home-recommendation-NGC9981'));
+      final title = find.descendant(
+        of: firstCard,
+        matching: find.textContaining('#1 ·'),
+      );
+      final action = find.descendant(of: firstCard, matching: buttons);
+      final cardBounds = tester.getRect(firstCard);
+      final titleBounds = tester.getRect(title);
+      final actionBounds = tester.getRect(action);
+      expect(actionBounds.left, greaterThanOrEqualTo(titleBounds.right));
+      expect(actionBounds.center.dy, closeTo(titleBounds.center.dy, 1));
+      expect(actionBounds.right, lessThanOrEqualTo(cardBounds.right));
       expect(
         tester.getTopLeft(buttons.at(0)).dy,
         lessThan(tester.getTopLeft(buttons.at(1)).dy),
@@ -512,8 +533,132 @@ void main() {
         lessThan(tester.getTopLeft(buttons.at(1)).dx),
       );
       expect(tester.takeException(), isNull);
+
+      tester.view.physicalSize = const Size(320, 720);
+      await tester.pumpAndSettle();
+      final more = find.text('더보기');
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      final sheet = find.byType(DraggableScrollableSheet);
+      final sheetCard = find.descendant(
+        of: sheet,
+        matching: find.byKey(const Key('home-recommendation-NGC9982')),
+      );
+      final sheetTitle = find.descendant(
+        of: sheetCard,
+        matching: find.textContaining('#2 ·'),
+      );
+      final sheetAction = find.descendant(
+        of: sheetCard,
+        matching: find.byType(ShootingPlanActionButton),
+      );
+      expect(sheetAction.hitTestable(), findsOneWidget);
+      expect(
+        tester.getRect(sheetAction).left,
+        greaterThanOrEqualTo(tester.getRect(sheetTitle).right),
+      );
+      await tester.tap(sheetAction);
+      await tester.pumpAndSettle();
+      expect(home.plan, {'NGC9981', 'NGC9982'});
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(sheetTitle);
+      await tester.pumpAndSettle();
+      final detailHeader = find.byKey(
+        const Key('home-recommendation-detail-header'),
+      );
+      final detailTitle = find.descendant(
+        of: detailHeader,
+        matching: find.text('NGC 9982'),
+      );
+      final detailButton = find.descendant(
+        of: detailHeader,
+        matching: find.byType(ShootingPlanActionButton),
+      );
+      expect(detailTitle, findsOneWidget);
+      expect(
+        tester.getRect(detailTitle).center.dy,
+        closeTo(tester.getRect(detailButton).center.dy, 1),
+      );
+      expect(
+        tester.getRect(detailTitle).right,
+        lessThan(tester.getRect(detailButton).left),
+      );
+      final planned = find.descendant(
+        of: detailButton,
+        matching: find.text('계획 등록됨'),
+      );
+      expect(planned, findsOneWidget);
+      await tester.tap(planned);
+      await tester.pumpAndSettle();
+      expect(home.plan, {'NGC9981'});
+      expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('inline plan action stays centered at common mobile widths', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final home = _Home();
+    home.recommendedObjects[0] = _result(9981, longTitle: true);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<HomeViewModel>(
+        create: (_) => home,
+        child: const MaterialApp(home: HomeScreen()),
+      ),
+    );
+    final card = find.byKey(const Key('home-recommendation-NGC9981'));
+    final title = find.descendant(
+      of: card,
+      matching: find.textContaining('#1 ·'),
+    );
+    final button = find.descendant(
+      of: card,
+      matching: find.byType(OutlinedButton),
+    );
+    for (final width in [320.0, 360.0, 384.0, 412.0]) {
+      tester.view.physicalSize = Size(width, 840);
+      await tester.pumpAndSettle();
+      final titleRect = tester.getRect(title);
+      final buttonRect = tester.getRect(button);
+      expect(
+        tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+        isTrue,
+      );
+      expect(buttonRect.left, greaterThan(titleRect.right));
+      expect(buttonRect.center.dy, closeTo(titleRect.center.dy, 1));
+      expect(
+        tester.getRect(card).right - buttonRect.right,
+        inInclusiveRange(0, 16),
+      );
+      expect(buttonRect.height, lessThanOrEqualTo(32));
+      expect(
+        find.descendant(of: button, matching: find.text('촬영 계획 추가')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .renderObject<RenderParagraph>(
+              find.descendant(of: button, matching: find.text('촬영 계획 추가')),
+            )
+            .didExceedMaxLines,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    }
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(home.plan, {'NGC9981'});
+    expect(
+      find.descendant(of: button, matching: find.text('계획 등록됨')),
+      findsOneWidget,
+    );
+  });
 }
 
 class _DashboardGallery extends ChangeNotifier implements GalleryViewModel {

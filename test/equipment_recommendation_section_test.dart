@@ -85,6 +85,17 @@ void main() {
     expect(find.text('화면'), findsOneWidget);
     expect(find.text('배율'), findsOneWidget);
     expect(find.text('비고'), findsOneWidget);
+    final widths = tester.widget<Table>(visualTable).columnWidths!;
+    final first = widths[1]! as FixedColumnWidth;
+    final second = widths[2]! as FixedColumnWidth;
+    expect(first.value, second.value);
+    final rowCenter = tester.getCenter(find.text('화면')).dy;
+    expect(tester.getCenter(find.text('99%')).dy, closeTo(rowCenter, 1));
+    expect(tester.getCenter(find.text('30%')).dy, closeTo(rowCenter, 1));
+    expect(
+      tester.getCenter(find.text('전체 관측')).dy,
+      closeTo(tester.getCenter(find.text('비고')).dy, 1),
+    );
   });
 
   testWidgets('imaging summary wraps without overflow on a narrow screen', (
@@ -155,6 +166,20 @@ void main() {
       expect(find.text('시험 촬영 시작값'), findsNWidgets(6));
       expect(find.textContaining('Bortle 9'), findsOneWidget);
       expect(find.textContaining('듀얼밴드'), findsNWidgets(2));
+      final leftValue = tester.getTopLeft(find.text('20초'));
+      final rightValue = tester.getTopLeft(find.text('30초'));
+      expect(leftValue.dy, rightValue.dy);
+      final filters = find.text('듀얼밴드');
+      final leftFilter = tester.getTopLeft(filters.at(0));
+      final rightFilter = tester.getTopLeft(filters.at(1));
+      expect(leftFilter.dx, leftValue.dx);
+      expect(rightFilter.dx, rightValue.dx);
+      expect(leftFilter.dy, rightFilter.dy);
+      expect(
+        tester.getTopLeft(find.textContaining('Bortle 9')).dx,
+        leftValue.dx,
+      );
+      expect(tester.takeException(), isNull);
     },
   );
 

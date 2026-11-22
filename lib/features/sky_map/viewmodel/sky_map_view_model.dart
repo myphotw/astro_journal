@@ -67,17 +67,11 @@ enum ConstellationCatalogFilter {
 
 /// 성도 필터 상태.
 class SkyMapFilters {
-  /// 초기 표시는 Messier만. NGC/IC/Sh2는 필터로 켠다.
-  /// 종류 필터는 범례(은하·산개·구상·성운·행성상)와 동일.
+  /// Empty sets remove restrictions in normal mode only. Mobile still opens
+  /// in famous mode when no preference exists; that mode uses Favorites.
   const SkyMapFilters({
-    this.catalogs = const {CatalogType.messier},
-    this.objectTypes = const {
-      SkyMapObjectTypeFilter.galaxy,
-      SkyMapObjectTypeFilter.openCluster,
-      SkyMapObjectTypeFilter.globularCluster,
-      SkyMapObjectTypeFilter.nebula,
-      SkyMapObjectTypeFilter.planetaryNebula,
-    },
+    this.catalogs = const {},
+    this.objectTypes = const {},
     this.showConstellations = true,
     this.showBrightStars = true,
     this.showMilkyWay = true,
@@ -122,7 +116,7 @@ class SkyMapFilters {
   static const double brightStarMagLimit = 4.5;
 
   bool matches(CatalogObject object) {
-    if (!catalogs.contains(object.catalog)) return false;
+    if (catalogs.isNotEmpty && !catalogs.contains(object.catalog)) return false;
     if (objectTypes.isEmpty) return true;
     final type = object.resolvedObjectType;
     final filter = SkyMapObjectTypeFilter.forObjectType(type);
@@ -576,31 +570,31 @@ class SkyMapViewModel extends ChangeNotifier {
 
   void setFilters(SkyMapFilters filters) {
     final famousModeChanged = _filters.famousOnly != filters.famousOnly;
-    _filters = filters;
+    _filters = filters.famousOnly
+        ? filters.copyWith(catalogs: const {}, objectTypes: const {})
+        : filters;
     if (famousModeChanged) _refreshCatalogHorizontalCoordinates();
     _rebuildVisible();
     notifyListeners();
   }
 
+  void clearCatalogFilters() =>
+      setFilters(_filters.copyWith(catalogs: const {}));
+
+  void clearObjectTypeFilters() =>
+      setFilters(_filters.copyWith(objectTypes: const {}));
+
   void toggleCatalog(CatalogType type) {
+    if (_filters.famousOnly) return;
     final next = Set<CatalogType>.from(_filters.catalogs);
-    if (next.contains(type)) {
-      if (next.length == 1) return;
-      next.remove(type);
-    } else {
-      next.add(type);
-    }
+    if (!next.remove(type)) next.add(type);
     setFilters(_filters.copyWith(catalogs: next));
   }
 
   void toggleObjectType(SkyMapObjectTypeFilter type) {
+    if (_filters.famousOnly) return;
     final next = Set<SkyMapObjectTypeFilter>.from(_filters.objectTypes);
-    if (next.contains(type)) {
-      if (next.length == 1) return;
-      next.remove(type);
-    } else {
-      next.add(type);
-    }
+    if (!next.remove(type)) next.add(type);
     setFilters(_filters.copyWith(objectTypes: next));
   }
 
@@ -752,6 +746,7 @@ class SkyMapViewModel extends ChangeNotifier {
     }
     final catalogs = Set<CatalogType>.from(_filters.catalogs);
     if (!visibleThroughFamous &&
+        catalogs.isNotEmpty &&
         SkyMapFilters.supportedCatalogs.contains(object.catalog) &&
         !catalogs.contains(object.catalog)) {
       catalogs.add(object.catalog);
@@ -763,6 +758,7 @@ class SkyMapViewModel extends ChangeNotifier {
       object.resolvedObjectType,
     );
     if (!visibleThroughFamous &&
+        objectTypes.isNotEmpty &&
         needed != null &&
         !objectTypes.contains(needed)) {
       objectTypes.add(needed);

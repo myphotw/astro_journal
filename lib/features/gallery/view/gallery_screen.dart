@@ -13,7 +13,7 @@ import '../../../core/theme/pc_design.dart';
 import '../../../data/models/catalog_object.dart';
 import '../../../data/models/shooting_record.dart';
 import '../../../shared/widgets/app_file_image.dart';
-import '../../../shared/widgets/double_tap_date_picker.dart';
+import '../../../shared/widgets/collapsible_filter_panel.dart';
 import '../../../shared/widgets/inline_catalog_search_results.dart';
 import '../../../shared/widgets/mobile_content_layout.dart';
 import '../../../shared/widgets/mobile_photo_tile.dart';
@@ -53,7 +53,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
   @override
   void initState() {
     super.initState();
-    _searchController = TextEditingController();
+    _searchController = TextEditingController(
+      text: context.read<GalleryViewModel>().searchQuery,
+    );
   }
 
   @override
@@ -105,6 +107,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
         GalleryObjectCategory categoryFilter,
         bool hasActiveFilters,
         bool favoritesOnly,
+        String? locationFilter,
+        int photoOrderRevision,
       })
     >(
       selector: (_, vm) => (
@@ -117,6 +121,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
         categoryFilter: vm.categoryFilter,
         hasActiveFilters: vm.hasActiveFilters,
         favoritesOnly: vm.favoritesOnly,
+        locationFilter: vm.filterLocation,
+        photoOrderRevision: vm.photoOrderRevision,
       ),
       builder: (context, state, _) {
         final viewModel = context.read<GalleryViewModel>();
@@ -181,22 +187,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
                     if (_isSearching) {
                       _searchController.clear();
                       viewModel.setSearchQuery('');
+                    } else if (_searchController.text !=
+                        viewModel.searchQuery) {
+                      _searchController.text = viewModel.searchQuery;
                     }
                     _isSearching = !_isSearching;
                   });
                 },
-              ),
-              IconButton(
-                icon: Icon(
-                  state.hasActiveFilters
-                      ? Icons.filter_alt
-                      : Icons.filter_alt_outlined,
-                  color: state.hasActiveFilters
-                      ? (styled ? PcDesign.accent : AppColors.ic)
-                      : null,
-                ),
-                tooltip: '필터',
-                onPressed: () => _showFilterSheet(context, viewModel),
               ),
               PopupMenuButton<GallerySortOrder>(
                 tooltip: '정렬',
@@ -325,9 +322,20 @@ class _GalleryScreenState extends State<GalleryScreen> {
             },
           ),
         ),
-        _CategoryFilterBar(viewModel: viewModel, pc: pc || mobile),
-        if (hasActiveFilters) _ActiveFilterSummary(viewModel: viewModel),
       ],
+      if (mobile)
+        CollapsibleFilterPanel(
+          key: const Key('gallery-filter-panel'),
+          summary: [
+            if (viewModel.categoryFilter != GalleryObjectCategory.all)
+              viewModel.categoryFilter.label,
+            ?viewModel.filterLocation,
+            if (!viewModel.hasCategoryOrLocationFilter) '전체',
+          ].join(' · '),
+          child: _GalleryFilters(viewModel: viewModel, styled: true),
+        )
+      else
+        _GalleryFilters(viewModel: viewModel, styled: pc),
     ];
     final emptyAfterFiltering = hasActiveFilters && noResults;
     final result = emptyAfterFiltering
@@ -342,14 +350,11 @@ class _GalleryScreenState extends State<GalleryScreen> {
                     color: mobile ? PcDesign.muted : AppColors.textSecondary,
                   ),
                 ),
-                TextButton(
-                  onPressed: () {
-                    _searchController.clear();
-                    viewModel.clearFilters();
-                    setState(() => _isSearching = false);
-                  },
-                  child: const Text('필터 초기화'),
-                ),
+                if (viewModel.hasCategoryOrLocationFilter)
+                  TextButton(
+                    onPressed: viewModel.clearFilters,
+                    child: const Text('필터 초기화'),
+                  ),
               ],
             ),
           )
@@ -371,393 +376,74 @@ class _GalleryScreenState extends State<GalleryScreen> {
       ],
     );
   }
-
-  Future<void> _showFilterSheet(
-    BuildContext context,
-    GalleryViewModel viewModel,
-  ) async {
-    final mobile = PcDesign.isMobileContent(context);
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: mobile,
-      useSafeArea: mobile,
-      builder: (context) {
-        final sheet = _GalleryCompositeFilterSheet(viewModel: viewModel);
-        return mobile
-            ? SafeArea(
-                child: SingleChildScrollView(primary: false, child: sheet),
-              )
-            : sheet;
-      },
-    );
-  }
 }
 
-class _GalleryCompositeFilterSheet extends StatefulWidget {
-  const _GalleryCompositeFilterSheet({required this.viewModel});
+class _GalleryFilters extends StatelessWidget {
+  const _GalleryFilters({required this.viewModel, required this.styled});
 
   final GalleryViewModel viewModel;
-
-  @override
-  State<_GalleryCompositeFilterSheet> createState() =>
-      _GalleryCompositeFilterSheetState();
-}
-
-class _GalleryCompositeFilterSheetState
-    extends State<_GalleryCompositeFilterSheet> {
-  late DateTime? _from;
-  late DateTime? _to;
-  late String? _location;
-
-  @override
-  void initState() {
-    super.initState();
-    _from = widget.viewModel.filterDateFrom;
-    _to = widget.viewModel.filterDateTo;
-    _location = widget.viewModel.filterLocation;
-  }
-
-  String _formatDate(DateTime date) {
-    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-  }
-
-  Future<void> _pickDate({required bool isStart}) async {
-    final picked = await showDoubleTapDatePicker(
-      context,
-      initialDate: isStart
-          ? (_from ?? DateTime.now())
-          : (_to ?? _from ?? DateTime.now()),
-      firstDate: DateTime(2000),
-      lastDate: DateTime.now(),
-    );
-    if (picked == null || !mounted) return;
-    setState(() {
-      if (isStart) {
-        _from = picked;
-      } else {
-        _to = picked;
-      }
-    });
-  }
+  final bool styled;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppTheme.spacingLg,
-        0,
-        AppTheme.spacingLg,
-        AppTheme.spacingLg,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '복합 필터',
-            style: Theme.of(
-              context,
-            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: AppTheme.spacingSm),
-          _GalleryFilterDateRow(
-            label: '촬영 시작일',
-            valueText: _from != null ? _formatDate(_from!) : '전체',
-            onTap: () => _pickDate(isStart: true),
-          ),
-          const SizedBox(height: AppTheme.spacingSm),
-          _GalleryFilterDateRow(
-            label: '촬영 종료일',
-            valueText: _to != null ? _formatDate(_to!) : '전체',
-            onTap: () => _pickDate(isStart: false),
-          ),
-          const SizedBox(height: AppTheme.spacingSm),
-          _GalleryLocationField(
-            selected: _location,
-            locations: widget.viewModel.availableLocations,
-            onChanged: (value) => setState(() => _location = value),
-          ),
-          const SizedBox(height: AppTheme.spacingMd),
-          Row(
+    final locations = viewModel.availableLocations;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingMd),
+          child: Row(
             children: [
-              TextButton(
-                onPressed: () {
-                  widget.viewModel.clearFilters();
-                  Navigator.pop(context);
-                },
-                child: const Text('초기화'),
-              ),
-              const Spacer(),
-              FilledButton(
-                onPressed: () {
-                  widget.viewModel.setDateRange(from: _from, to: _to);
-                  widget.viewModel.setLocationFilter(_location);
-                  Navigator.pop(context);
-                },
-                child: const Text('적용'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GalleryLocationField extends StatefulWidget {
-  const _GalleryLocationField({
-    required this.selected,
-    required this.locations,
-    required this.onChanged,
-  });
-
-  final String? selected;
-  final List<String> locations;
-  final ValueChanged<String?> onChanged;
-
-  @override
-  State<_GalleryLocationField> createState() => _GalleryLocationFieldState();
-}
-
-class _GalleryLocationFieldState extends State<_GalleryLocationField> {
-  bool _expanded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final label = widget.selected ?? '전체';
-    final mobile = PcDesign.isMobileContent(context);
-    final muted = mobile ? PcDesign.muted : AppColors.textSecondary;
-    final foreground = mobile ? PcDesign.text : AppColors.textPrimary;
-
-    return Material(
-      color: mobile ? PcDesign.raised : AppColors.surface,
-      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            onTap: () => setState(() => _expanded = !_expanded),
-            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTheme.spacingMd,
-                vertical: 10,
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: muted.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      Icons.place_outlined,
-                      size: 22,
-                      color: foreground,
-                    ),
+              Expanded(
+                child: PopupMenuButton<({String? location})>(
+                  key: const Key('gallery-location-filter'),
+                  tooltip: '촬영 장소 선택',
+                  initialValue: (location: viewModel.filterLocation),
+                  onSelected: (item) =>
+                      viewModel.setLocationFilter(item.location),
+                  constraints: const BoxConstraints(
+                    maxWidth: 320,
+                    maxHeight: 280,
                   ),
-                  const SizedBox(width: AppTheme.spacingMd),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
+                      value: (location: null),
+                      child: Text('전체 장소'),
+                    ),
+                    for (final location in locations)
+                      PopupMenuItem(
+                        value: (location: location),
+                        child: Text(location),
+                      ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Row(
                       children: [
-                        Text(
-                          '장소',
-                          style: TextStyle(fontSize: 12, color: muted),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          label,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: foreground,
+                        const Icon(Icons.place_outlined, size: 18),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            viewModel.filterLocation ?? '전체 장소',
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          softWrap: true,
-                          maxLines: 3,
                         ),
+                        const Icon(Icons.arrow_drop_down),
                       ],
                     ),
                   ),
-                  Icon(
-                    _expanded ? Icons.expand_less : Icons.expand_more,
-                    color: muted,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_expanded)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 160),
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  _locationTile(null, '전체'),
-                  ...widget.locations.map(
-                    (location) => _locationTile(location, location),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _locationTile(String? value, String label) {
-    final mobile = PcDesign.isMobileContent(context);
-    final selected =
-        widget.selected == value || (value == null && widget.selected == null);
-    return ListTile(
-      dense: !mobile,
-      visualDensity: mobile ? VisualDensity.standard : VisualDensity.compact,
-      selected: selected,
-      title: Text(
-        label,
-        softWrap: true,
-        maxLines: null,
-        style: const TextStyle(fontSize: 14),
-      ),
-      onTap: () {
-        widget.onChanged(value);
-        setState(() => _expanded = false);
-      },
-    );
-  }
-}
-
-class _GalleryFilterDateRow extends StatelessWidget {
-  const _GalleryFilterDateRow({
-    required this.label,
-    required this.valueText,
-    required this.onTap,
-  });
-
-  final String label;
-  final String valueText;
-  final VoidCallback onTap;
-
-  static const _calendarIcon = Icons.calendar_today_outlined;
-
-  @override
-  Widget build(BuildContext context) {
-    final mobile = PcDesign.isMobileContent(context);
-    final muted = mobile ? PcDesign.muted : AppColors.textSecondary;
-    final foreground = mobile ? PcDesign.text : AppColors.textPrimary;
-    return Material(
-      color: mobile ? PcDesign.raised : AppColors.surface,
-      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppTheme.spacingMd,
-            vertical: 10,
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: muted.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(_calendarIcon, size: 22, color: foreground),
-              ),
-              const SizedBox(width: AppTheme.spacingMd),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label, style: TextStyle(fontSize: 12, color: muted)),
-                    const SizedBox(height: 2),
-                    Text(
-                      valueText,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: foreground,
-                      ),
-                    ),
-                  ],
                 ),
               ),
-              Icon(Icons.chevron_right, size: 22, color: muted),
+              if (viewModel.hasCategoryOrLocationFilter)
+                TextButton(
+                  onPressed: viewModel.clearFilters,
+                  child: const Text('필터 초기화'),
+                ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ActiveFilterSummary extends StatelessWidget {
-  const _ActiveFilterSummary({required this.viewModel});
-
-  final GalleryViewModel viewModel;
-
-  String _formatDate(DateTime date) {
-    return '${date.year}.${date.month.toString().padLeft(2, '0')}.${date.day.toString().padLeft(2, '0')}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final chips = <Widget>[];
-
-    if (viewModel.filterDateFrom != null || viewModel.filterDateTo != null) {
-      final from = viewModel.filterDateFrom != null
-          ? _formatDate(viewModel.filterDateFrom!)
-          : '…';
-      final to = viewModel.filterDateTo != null
-          ? _formatDate(viewModel.filterDateTo!)
-          : '…';
-      chips.add(
-        Chip(
-          label: Text('날짜 $from ~ $to'),
-          onDeleted: () => viewModel.setDateRange(from: null, to: null),
-        ),
-      );
-    }
-
-    if (viewModel.filterLocation != null &&
-        viewModel.filterLocation!.isNotEmpty) {
-      chips.add(
-        Chip(
-          label: Text('장소 ${viewModel.filterLocation!}'),
-          onDeleted: () => viewModel.setLocationFilter(null),
-        ),
-      );
-    }
-
-    if (chips.isEmpty) return const SizedBox.shrink();
-
-    if (PcDesign.isMobileContent(context)) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLg),
-        child: Wrap(
-          spacing: AppTheme.spacingSm,
-          runSpacing: AppTheme.spacingXs,
-          children: chips,
-        ),
-      );
-    }
-    return SizedBox(
-      height: 44,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingMd),
-        itemCount: chips.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (_, index) => chips[index],
-      ),
+        _CategoryFilterBar(viewModel: viewModel, pc: styled),
+      ],
     );
   }
 }
@@ -774,7 +460,7 @@ class _CategoryFilterBar extends StatelessWidget {
     return ResponsiveFilterChipGrid(
       singleRow: !mobile,
       minColumnWidth: mobile ? 70 : null,
-      maxColumns: mobile ? 4 : null,
+      maxColumns: mobile ? 6 : null,
       padding: const EdgeInsets.fromLTRB(
         AppTheme.spacingMd,
         AppTheme.spacingSm,
@@ -1050,12 +736,7 @@ class _DateGroupRecordRow extends StatelessWidget {
     );
     return mobile
         ? Padding(
-            padding: const EdgeInsets.fromLTRB(
-              6,
-              0,
-              6,
-              AppTheme.spacingXs,
-            ),
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, AppTheme.spacingXs),
             child: row,
           )
         : row;
@@ -1178,7 +859,7 @@ class _ObjectGridView extends StatelessWidget {
               thumbnailCacheSize: thumbnailCacheSize,
               onTap: () {
                 if (group.records.isEmpty) return;
-                // 대표사진은 그리드 썸네일만 — 상세는 촬영순 1번부터
+                // 대표사진은 그리드 썸네일만 — 상세는 그룹 순서의 첫 사진부터
                 GalleryDetailScreen.open(
                   context,
                   records: photos,

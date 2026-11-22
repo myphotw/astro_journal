@@ -37,6 +37,8 @@ import '../../../shared/widgets/mobile_content_layout.dart';
 import '../../../shared/widgets/mobile_photo_tile.dart';
 import '../../../shared/widgets/pc_card_grid.dart';
 import '../../../shared/widgets/responsive_filter_chips.dart';
+import '../../../shared/widgets/collapsible_filter_panel.dart';
+import '../../../services/target_photo_order_service.dart';
 import '../../../services/catalog_metadata_enricher.dart';
 import '../../../services/catalog_capture_projection_service.dart';
 import '../../../services/metadata_service.dart';
@@ -214,6 +216,7 @@ class _CatalogScreenState extends State<CatalogScreen>
       exposurePolicy,
       navigationObjects: navigationObjects,
       captureProjection: context.read<CatalogCaptureProjectionService>(),
+      photoOrder: context.read<TargetPhotoOrderService?>(),
       observationSiteRepository: context.read<ObservationSiteRepository>(),
       availabilityService: context.read<TargetImagingAvailabilityService>(),
       observationConditionService: context.read<ObservationConditionService>(),
@@ -406,6 +409,78 @@ class _CatalogScreenState extends State<CatalogScreen>
     required bool pc,
     required bool mobile,
   }) {
+    final scopeSelector = Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppTheme.spacingLg,
+        AppTheme.spacingSm,
+        AppTheme.spacingLg,
+        0,
+      ),
+      child: CatalogDisplayScopeSelector(
+        scope: viewModel.displayScope,
+        onChanged: (scope) => _onDisplayScopeChanged(viewModel, scope),
+      ),
+    );
+    final filters = <Widget>[
+      Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppTheme.spacingLg,
+          vertical: AppTheme.spacingSm,
+        ),
+        child: FullWidthSegmentedButton<ShootingFilter>(
+          segments: const [
+            ButtonSegment(value: ShootingFilter.all, label: Text('전체')),
+            ButtonSegment(value: ShootingFilter.captured, label: Text('촬영 완료')),
+            ButtonSegment(
+              value: ShootingFilter.notCaptured,
+              label: Text('미촬영'),
+            ),
+          ],
+          selected: {viewModel.shootingFilter},
+          onSelectionChanged: (selection) {
+            _onShootingFilterChanged(context, selection.first);
+          },
+        ),
+      ),
+      ResponsiveFilterChipGrid(
+        singleRow: !mobile,
+        minColumnWidth: mobile ? 68 : null,
+        maxColumns: mobile ? 4 : null,
+        padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLg),
+        itemCount: CatalogKindFilter.values.length,
+        itemBuilder: (context, index) {
+          final filter = CatalogKindFilter.values[index];
+          final selected = viewModel.kindFilter == filter;
+          return ExpandedFilterChip(
+            compact: true,
+            label: Text(
+              filter.label,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: mobile ? 12 : 10),
+            ),
+            selected: selected,
+            onSelected: (_) => _onKindFilterChanged(context, filter),
+            labelStyle: TextStyle(
+              fontSize: 12,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+            ),
+          );
+        },
+      ),
+      const SizedBox(height: AppTheme.spacingSm),
+      if (viewModel.hasNonDefaultFilters)
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () {
+              _saveScrollPosition(viewModel);
+              viewModel.resetFilters();
+              _restoreScrollPosition(viewModel);
+            },
+            child: const Text('필터 초기화'),
+          ),
+        ),
+    ];
     final header = <Widget>[
       if (searchField != null)
         Padding(
@@ -417,18 +492,22 @@ class _CatalogScreenState extends State<CatalogScreen>
           ),
           child: searchField,
         ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppTheme.spacingLg,
-          AppTheme.spacingSm,
-          AppTheme.spacingLg,
-          0,
-        ),
-        child: CatalogDisplayScopeSelector(
-          scope: viewModel.displayScope,
-          onChanged: (scope) => _onDisplayScopeChanged(viewModel, scope),
-        ),
-      ),
+      if (mobile)
+        CollapsibleFilterPanel(
+          key: const Key('catalog-filter-panel'),
+          summary: [
+            viewModel.displayScope == CatalogDisplayScope.famous
+                ? '유명천체'
+                : '전체보기',
+            if (viewModel.shootingFilter == ShootingFilter.captured) '촬영 완료',
+            if (viewModel.shootingFilter == ShootingFilter.notCaptured) '미촬영',
+            if (viewModel.kindFilter != CatalogKindFilter.all)
+              viewModel.kindFilter.label,
+          ].join(' · '),
+          child: Column(children: [scopeSelector, ...filters]),
+        )
+      else
+        scopeSelector,
       if (_isSearching)
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: _searchController,
@@ -437,11 +516,10 @@ class _CatalogScreenState extends State<CatalogScreen>
           // State의 context(this.context)를 사용해야 한다.
           builder: (_, value, _) {
             return InlineCatalogSearchResults(
-              key: ValueKey((viewModel.displayScope, viewModel.allowedSearchIds)),
               query: value.text,
               allObjects: viewModel.allObjects,
               searchIndex: viewModel.searchIndex,
-              allowedPrimaryIds: viewModel.allowedSearchIds,
+              allowedPrimaryIds: viewModel.filteredSearchIds,
               userPhotoFor: viewModel.userPhotoFor,
               onObjectSelected: (object) {
                 final resolved = viewModel.resolveForNavigation(object);
@@ -462,57 +540,7 @@ class _CatalogScreenState extends State<CatalogScreen>
             );
           },
         ),
-      if (!mobile || !_isSearching) ...[
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppTheme.spacingLg,
-            vertical: AppTheme.spacingSm,
-          ),
-          child: FullWidthSegmentedButton<ShootingFilter>(
-            segments: const [
-              ButtonSegment(value: ShootingFilter.all, label: Text('전체')),
-              ButtonSegment(
-                value: ShootingFilter.captured,
-                label: Text('촬영 완료'),
-              ),
-              ButtonSegment(
-                value: ShootingFilter.notCaptured,
-                label: Text('미촬영'),
-              ),
-            ],
-            selected: {viewModel.shootingFilter},
-            onSelectionChanged: (selection) {
-              _onShootingFilterChanged(context, selection.first);
-            },
-          ),
-        ),
-        ResponsiveFilterChipGrid(
-          singleRow: !mobile,
-          minColumnWidth: mobile ? 68 : null,
-          maxColumns: mobile ? 4 : null,
-          padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLg),
-          itemCount: CatalogKindFilter.values.length,
-          itemBuilder: (context, index) {
-            final filter = CatalogKindFilter.values[index];
-            final selected = viewModel.kindFilter == filter;
-            return ExpandedFilterChip(
-              compact: true,
-              label: Text(
-                filter.label,
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: mobile ? 12 : 10),
-              ),
-              selected: selected,
-              onSelected: (_) => _onKindFilterChanged(context, filter),
-              labelStyle: TextStyle(
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-              ),
-            );
-          },
-        ),
-        const SizedBox(height: AppTheme.spacingSm),
-      ],
+      if (!mobile) ...filters,
     ];
     final grid = viewModel.objects.isEmpty
         ? Center(
@@ -550,6 +578,7 @@ class _CatalogScreenState extends State<CatalogScreen>
                 itemBuilder: (context, index) {
                   final object = objects[index];
                   final thumbnail = viewModel.userPhotoFor(object);
+                  final photoCount = viewModel.registeredPhotoCountFor(object);
                   final equipment = viewModel.equipmentChipsFor(object.id);
                   void openDetail() => _openCatalogDetail(
                     context,
@@ -557,8 +586,9 @@ class _CatalogScreenState extends State<CatalogScreen>
                     navigationObjects: objects,
                   );
                   if (mobile) {
-                    final title =
-                        CatalogObjectDisplayFormatter.catalogTitle(object);
+                    final title = CatalogObjectDisplayFormatter.catalogTitle(
+                      object,
+                    );
                     final subtitle = [
                       object.displayType,
                       if (object.displayConstellation.trim().isNotEmpty &&
@@ -569,6 +599,7 @@ class _CatalogScreenState extends State<CatalogScreen>
                       message: [
                         title,
                         subtitle,
+                        '사진 $photoCount장',
                         object.captured ? '촬영 완료' : '미촬영',
                         ...equipment.items.map((chip) => chip.label),
                       ].join('\n'),
@@ -586,6 +617,38 @@ class _CatalogScreenState extends State<CatalogScreen>
                               userPhotoPath: thumbnail,
                               backgroundColor: PcDesign.background,
                               fillCard: true,
+                            ),
+                            Positioned(
+                              left: 5,
+                              right: 30,
+                              top: 5,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: PcDesign.background.withValues(
+                                      alpha: 0.88,
+                                    ),
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 2,
+                                    ),
+                                    child: Text(
+                                      '사진 $photoCount장',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: PcDesign.text,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
                             if (object.captured)
                               const Positioned(
@@ -611,6 +674,7 @@ class _CatalogScreenState extends State<CatalogScreen>
                     object: object,
                     thumbnailPath: thumbnail,
                     equipmentChips: equipment,
+                    photoCount: photoCount,
                     onTap: openDetail,
                   );
                 },
@@ -828,6 +892,7 @@ class _AddCatalogEntryScreenState extends State<_AddCatalogEntryScreen> {
               context.read<ExposurePolicy>(),
               captureProjection: context
                   .read<CatalogCaptureProjectionService>(),
+              photoOrder: context.read<TargetPhotoOrderService?>(),
               observationSiteRepository: context
                   .read<ObservationSiteRepository>(),
               availabilityService: context

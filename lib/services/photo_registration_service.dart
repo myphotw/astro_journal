@@ -10,6 +10,7 @@ import '../core/constants/analysis_status.dart';
 import '../core/constants/detect_method.dart';
 
 import '../data/models/exif_info.dart';
+import 'photo_capture_location.dart';
 
 import '../data/models/photo_metadata.dart';
 
@@ -32,7 +33,6 @@ import 'api_key_service.dart';
 import 'app_logger.dart';
 import 'catalog_capture_projection_service.dart';
 
-import 'geocoding_service.dart';
 
 import 'exif_service.dart';
 
@@ -52,7 +52,6 @@ class PhotoRegistrationService {
   factory PhotoRegistrationService({
     required PhotoService photoService,
 
-    required GeocodingService geocodingService,
 
     required ApiKeyService apiKeyService,
 
@@ -69,7 +68,6 @@ class PhotoRegistrationService {
     CatalogCaptureProjectionService? catalogCaptureProjection,
   }) => PhotoRegistrationService._(
     photoService: photoService,
-    geocodingService: geocodingService,
     exifService: exifService,
     shootingRecordRepository: shootingRecordRepository,
     catalogRepository: catalogRepository,
@@ -82,7 +80,6 @@ class PhotoRegistrationService {
 
   PhotoRegistrationService._({
     required this.photoService,
-    required this.geocodingService,
     required this.exifService,
     required this.shootingRecordRepository,
     required this.catalogRepository,
@@ -99,7 +96,6 @@ class PhotoRegistrationService {
 
   final PhotoService photoService;
 
-  final GeocodingService geocodingService;
 
   final ExifService exifService;
 
@@ -532,36 +528,14 @@ class PhotoRegistrationService {
       capturedAt = now;
     }
 
-    final double? finalLat = confirmed.lat ?? payload.exifInfo.lat;
+    final captureLocation = PhotoCaptureLocation(
+      name: confirmed.locationName,
+      address: confirmed.address,
+      latitude: confirmed.lat,
+      longitude: confirmed.lng,
+    );
 
-    final double? finalLng = confirmed.lng ?? payload.exifInfo.lng;
-
-    String? locationName = confirmed.locationName;
-
-    String? address = confirmed.address;
-
-    if (finalLat != null && finalLng != null) {
-      try {
-        final geoResult = await geocodingService.getLocationInfo(
-          finalLat,
-
-          finalLng,
-        );
-
-        if (geoResult != null) {
-          locationName ??= geoResult.locationName;
-
-          address = geoResult.address;
-        }
-      } catch (e) {
-        AppLogger.metadata('PhotoRegistration', 'Geocoding 실패: $e');
-
-        AppLogger.error('PhotoRegistration.geocoding', e);
-      }
-    }
-    address ??= payload.exifInfo.address;
-
-    final updatedExif = payload.exifInfo.copyWith(
+    final confirmedExif = payload.exifInfo.copyWith(
       targetName: confirmed.targetName?.isNotEmpty == true
           ? confirmed.targetName
           : payload.exifInfo.targetName,
@@ -597,15 +571,6 @@ class PhotoRegistrationService {
                       payload.exifInfo.exposure,
                     )),
 
-      lat: finalLat,
-
-      lng: finalLng,
-
-      locationName: locationName,
-
-      address: address,
-      addressIsCanonical: address != null,
-
       stackNum: confirmed.stackNum ?? payload.exifInfo.stackNum,
 
       singleExpSec: confirmed.singleExpSec?.isNotEmpty == true
@@ -629,6 +594,10 @@ class PhotoRegistrationService {
           : payload.exifInfo.focal,
     );
 
+    final updatedExif = captureLocation.applyTo(
+      confirmedExif,
+      addressIsCanonical: true,
+    );
     MetadataFieldTrace.logExifInfo('Registration.Save', updatedExif);
 
     return PhotoSaveData(
@@ -646,7 +615,7 @@ class PhotoRegistrationService {
 
       updatedExif: updatedExif,
 
-      locationName: locationName,
+      locationName: captureLocation.name,
 
       metadataJson:
           payload.exifInfo.makerNoteJson ?? payload.exifInfo.ownerNameJson,
@@ -910,14 +879,6 @@ class ConfirmedMetadata {
       integrationSeconds:
           exif.integrationSeconds ??
           MetadataFormat.integrationSecondsFromExposure(exif.exposure),
-
-      address: exif.address,
-
-      lat: exif.lat,
-
-      lng: exif.lng,
-
-      locationName: exif.locationName,
 
       stackNum: exif.stackNum,
 

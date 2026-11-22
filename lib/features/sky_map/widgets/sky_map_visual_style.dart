@@ -22,11 +22,11 @@ abstract final class SkyMapVisualStyle {
   static const constellationLine = Color(0xFF507B96);
   static const constellationLabel = Color(0xFFA5B6CB);
 
-  static const galaxy = Color(0xFF72B8F2);
-  static const nebula = Color(0xFFDF91B9);
-  static const openCluster = Color(0xFFE7C579);
-  static const globularCluster = Color(0xFF79CDB6);
-  static const planetaryNebula = Color(0xFFAF9BF0);
+  static const galaxy = Color(0xFF65B9FF);
+  static const nebula = Color(0xFFFF88A1);
+  static const openCluster = Color(0xFFCCE96C);
+  static const globularCluster = Color(0xFFC6A0FF);
+  static const planetaryNebula = Color(0xFF52DDC3);
   static const pointObject = Color(0xFFCBD8E8);
   static const sun = Color(0xFFFFD166);
   static const moon = Color(0xFFF1F4E8);

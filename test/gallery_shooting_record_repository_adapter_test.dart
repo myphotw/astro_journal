@@ -584,10 +584,10 @@ void main() {
     await viewModel.load();
     viewModel.setSearchQuery('M13');
     expect(viewModel.filteredRecords.single.backendRecordId, 'oldest');
-    viewModel.clearFilters();
+    viewModel.setSearchQuery('');
     viewModel.toggleFavoritesOnly();
     expect(viewModel.filteredRecords.single.backendRecordId, 'newest');
-    viewModel.clearFilters();
+    viewModel.toggleFavoritesOnly();
     viewModel.setSortOrder(GallerySortOrder.oldestFirst);
     expect(viewModel.filteredRecords.first.backendRecordId, 'oldest');
   });

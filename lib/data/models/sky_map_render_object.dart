@@ -101,7 +101,7 @@ class SkyMapRenderObject {
   }
 }
 
-/// 은하=타원, 산개=원, 구상=이중원, 성운=마름모, 행성상=별.
+/// Categories used by the map's extent and symbol renderers.
 enum SkyMapShapeKind {
   sun,
   moon,

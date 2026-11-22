@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -209,104 +210,130 @@ class _CatalogDetailPage extends StatelessWidget {
       return const Center(child: CircularProgressIndicator());
     }
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-      children: [
-        _HeaderCard(
-          object: object,
-          userPhotoPath: viewModel.representativeRecord?.photoUri,
-          accentColor: accentColor,
-          captured: viewModel.isCaptured,
-        ),
-        const SizedBox(height: 12),
-        SkyMapLocationButton(object: object, popBeforeNavigate: false),
-        const SizedBox(height: 12),
-        _InfoSection(
-          items: [
-            _InfoItem(label: '대표명', value: object.displayName),
-            _InfoItem(label: '교차 카탈로그', value: crossCatalog, multiline: true),
-            _InfoItem(label: '통칭', value: object.displayCommonName),
-            _InfoItem(label: '별칭', value: alias, multiline: true),
-            _InfoItem(label: '분류', value: object.displayType),
-            _InfoItem(label: '별자리', value: object.displayConstellation),
-            _InfoItem(label: '계절', value: object.displaySeason),
-            _InfoItem(label: '크기', value: object.displayAngularSize),
-            _InfoItem(label: '등급', value: object.magnitude),
-            if (object.displayDistanceLy != null)
-              _InfoItem(label: '거리', value: object.displayDistanceLy!),
-          ],
-        ),
-        if (object.detailDescription != null) ...[
-          const SizedBox(height: 12),
-          _DescriptionCard(description: object.detailDescription!),
-        ],
-        if (viewModel.exposureGuidance != null) ...[
-          const SizedBox(height: 10),
-          CatalogExposureGuidanceSection(
-            guidance: viewModel.exposureGuidance!,
-            site: viewModel.currentLocationSite,
-            availability: viewModel.currentLocationAvailability,
-            isAvailabilityLoading:
-                viewModel.isCurrentLocationAvailabilityLoading,
-            availabilityError: viewModel.currentLocationAvailabilityError,
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          sliver: SliverList.list(
+            children: [
+              _HeaderCard(
+                object: object,
+                userPhotoPath: viewModel.representativeRecord?.photoUri,
+                accentColor: accentColor,
+                captured: viewModel.isCaptured,
+              ),
+              const SizedBox(height: 12),
+              SkyMapLocationButton(object: object, popBeforeNavigate: false),
+              const SizedBox(height: 12),
+              _InfoSection(
+                items: [
+                  _InfoItem(label: '대표명', value: object.displayName),
+                  _InfoItem(
+                    label: '교차 카탈로그',
+                    value: crossCatalog,
+                    multiline: true,
+                  ),
+                  _InfoItem(label: '통칭', value: object.displayCommonName),
+                  _InfoItem(label: '별칭', value: alias, multiline: true),
+                  _InfoItem(label: '분류', value: object.displayType),
+                  _InfoItem(label: '별자리', value: object.displayConstellation),
+                  _InfoItem(label: '계절', value: object.displaySeason),
+                  _InfoItem(label: '크기', value: object.displayAngularSize),
+                  _InfoItem(label: '등급', value: object.magnitude),
+                  if (object.displayDistanceLy != null)
+                    _InfoItem(label: '거리', value: object.displayDistanceLy!),
+                ],
+              ),
+              if (object.detailDescription != null) ...[
+                const SizedBox(height: 12),
+                _DescriptionCard(description: object.detailDescription!),
+              ],
+              if (viewModel.exposureGuidance != null) ...[
+                const SizedBox(height: 10),
+                CatalogExposureGuidanceSection(
+                  guidance: viewModel.exposureGuidance!,
+                  site: viewModel.currentLocationSite,
+                  availability: viewModel.currentLocationAvailability,
+                  isAvailabilityLoading:
+                      viewModel.isCurrentLocationAvailabilityLoading,
+                  availabilityError: viewModel.currentLocationAvailabilityError,
+                ),
+              ],
+              const SizedBox(height: 10),
+              MultiNightFramingSection(
+                object: object,
+                optimalWindowStart: viewModel
+                    .registeredImagingAvailability
+                    ?.window
+                    ?.optimalStartTime,
+                optimalWindowEnd: viewModel
+                    .registeredImagingAvailability
+                    ?.window
+                    ?.optimalEndTime,
+                optimalWindowSiteId:
+                    viewModel.selectedRegisteredObservationSite?.id,
+                darkWindowStart:
+                    viewModel.registeredImagingAvailability?.nightStart,
+                darkWindowEnd:
+                    viewModel.registeredImagingAvailability?.nightEnd,
+                darkWindowSiteId:
+                    viewModel.selectedRegisteredObservationSite?.id,
+              ),
+              const SizedBox(height: 10),
+              EquipmentRecommendationSection(
+                recommendation: viewModel.equipmentRecommendation,
+              ),
+              const SizedBox(height: 10),
+              CatalogImagingAvailabilitySection(
+                sites: viewModel.observationSites,
+                selectedSite: viewModel.selectedRegisteredObservationSite,
+                availability: viewModel.registeredImagingAvailability,
+                isLoading: viewModel.isRegisteredAvailabilityLoading,
+                onSelectSite: viewModel.selectObservationSite,
+              ),
+              const SizedBox(height: 10),
+              _InfoSection(
+                title: '촬영 정보',
+                items: [
+                  _InfoItem(
+                    label: '촬영 여부',
+                    value: viewModel.isCaptured ? '촬영 완료' : '미촬영',
+                    valueColor: viewModel.isCaptured
+                        ? accentColor
+                        : AppColors.textSecondary,
+                  ),
+                  _InfoItem(
+                    label: '촬영 횟수',
+                    value: viewModel.isLoading
+                        ? '-'
+                        : '${viewModel.captureCount}회',
+                  ),
+                  _InfoItem(label: '마지막 촬영일', value: lastCapturedText),
+                ],
+              ),
+            ],
           ),
-        ],
-        const SizedBox(height: 10),
-        MultiNightFramingSection(
-          object: object,
-          optimalWindowStart:
-              viewModel.registeredImagingAvailability?.window?.optimalStartTime,
-          optimalWindowEnd:
-              viewModel.registeredImagingAvailability?.window?.optimalEndTime,
-          optimalWindowSiteId:
-              viewModel.selectedRegisteredObservationSite?.id,
-          darkWindowStart:
-              viewModel.registeredImagingAvailability?.nightStart,
-          darkWindowEnd: viewModel.registeredImagingAvailability?.nightEnd,
-          darkWindowSiteId: viewModel.selectedRegisteredObservationSite?.id,
-        ),
-        const SizedBox(height: 10),
-        EquipmentRecommendationSection(
-          recommendation: viewModel.equipmentRecommendation,
-        ),
-        const SizedBox(height: 10),
-        CatalogImagingAvailabilitySection(
-          sites: viewModel.observationSites,
-          selectedSite: viewModel.selectedRegisteredObservationSite,
-          availability: viewModel.registeredImagingAvailability,
-          isLoading: viewModel.isRegisteredAvailabilityLoading,
-          onSelectSite: viewModel.selectObservationSite,
-        ),
-        const SizedBox(height: 10),
-        _InfoSection(
-          title: '촬영 정보',
-          items: [
-            _InfoItem(
-              label: '촬영 여부',
-              value: viewModel.isCaptured ? '촬영 완료' : '미촬영',
-              valueColor: viewModel.isCaptured
-                  ? accentColor
-                  : AppColors.textSecondary,
-            ),
-            _InfoItem(
-              label: '촬영 횟수',
-              value: viewModel.isLoading ? '-' : '${viewModel.captureCount}회',
-            ),
-            _InfoItem(label: '마지막 촬영일', value: lastCapturedText),
-          ],
         ),
         if (viewModel.records.isNotEmpty) ...[
-          const SizedBox(height: 10),
           _PhotoListSection(
+            key: ValueKey(object.id),
             records: viewModel.records,
             representative: viewModel.representativeRecord,
             onRefresh: () => viewModel.load(),
             onSetRepresentative: viewModel.setRepresentativePhoto,
+            onReorder: viewModel.canReorderPhotos
+                ? viewModel.savePhotoOrder
+                : null,
           ),
         ] else if (viewModel.isCaptured && viewModel.captureCount > 0) ...[
-          const SizedBox(height: 10),
-          _PhotoPendingCard(onRefresh: viewModel.load),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: _PhotoPendingCard(onRefresh: viewModel.load),
+            ),
+          ),
         ],
+        const SliverToBoxAdapter(child: SizedBox(height: 96)),
       ],
     );
   }
@@ -508,102 +535,207 @@ class _InfoItem {
   final bool multiline;
 }
 
-class _PhotoListSection extends StatelessWidget {
+class _PhotoListSection extends StatefulWidget {
   const _PhotoListSection({
+    super.key,
     required this.records,
     required this.representative,
     required this.onRefresh,
     required this.onSetRepresentative,
+    this.onReorder,
   });
 
   final List<ShootingRecord> records;
   final ShootingRecord? representative;
   final VoidCallback onRefresh;
   final Future<void> Function(String recordId) onSetRepresentative;
+  final Future<void> Function(List<ShootingRecord>)? onReorder;
+
+  @override
+  State<_PhotoListSection> createState() => _PhotoListSectionState();
+}
+
+class _PhotoListSectionState extends State<_PhotoListSection> {
+  bool _saving = false;
+
+  static bool _hasPhoto(ShootingRecord r) => r.photoUri?.isNotEmpty == true;
+
+  Future<void> _move(int from, int to) async {
+    final save = widget.onReorder;
+    if (_saving || save == null || from == to) return;
+    final before = widget.records;
+    final moved = List<ShootingRecord>.of(before);
+    moved.insert(to, moved.removeAt(from));
+    final photos = moved.where(_hasPhoto).toList();
+    if (listEquals(photos, before.where(_hasPhoto).toList())) return;
+
+    // Keep showing the committed order until persistence succeeds.
+    setState(() => _saving = true);
+    try {
+      await save(photos);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('순서를 저장하지 못했습니다. 기존 순서는 유지됩니다.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final withPhoto = records
-        .where((r) => r.photoUri != null && r.photoUri!.isNotEmpty)
-        .toList();
+    final records = widget.records;
+    final withPhoto = records.where(_hasPhoto).toList();
+    final representative = widget.representative;
+    final pc = PcDesign.isActive(context);
+    final canReorder = withPhoto.length > 1 && widget.onReorder != null;
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              '촬영 사진',
+              style: Theme.of(
+                context,
+              ).textTheme.labelMedium?.copyWith(color: AppColors.textSecondary),
+            ),
+            Text(
+              '${withPhoto.length}장',
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+        const Divider(height: 16, color: AppColors.textSecondary),
+        if (representative != null) ...[
+          const Text(
+            '대표 사진',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          _RepresentativePhoto(
+            record: representative,
+            allRecords: records,
+            onRefresh: widget.onRefresh,
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (withPhoto.length > 1) ...[
+          const Text(
+            '썸네일 (길게 눌러 대표 지정)',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 80,
+            child: ListView.separated(
+              primary: false,
+              scrollDirection: Axis.horizontal,
+              itemCount: withPhoto.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, index) {
+                final record = withPhoto[index];
+                return _ThumbnailTile(
+                  record: record,
+                  allRecords: records,
+                  isRepresentative: record.isRepresentative,
+                  onRefresh: widget.onRefresh,
+                  onSetRepresentative: () =>
+                      widget.onSetRepresentative(record.id),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (canReorder) ...[
+          Text(
+            pc ? '사진을 끌어 순서 변경' : '사진을 길게 눌러 순서 변경',
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ],
+    );
 
-    return Container(
-      key: const Key('catalog-photo-list'),
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: PcDesign.isActive(context) ? PcDesign.card : AppColors.surface,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                '촬영 사진',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: AppColors.textSecondary,
-                ),
+    Widget item(BuildContext context, int index) {
+      final record = records[index];
+      final key = ValueKey('catalog-photo-row-${record.id}');
+      final draggable = canReorder && _hasPhoto(record);
+      final row = _PhotoItem(
+        record: record,
+        allRecords: records,
+        onRefresh: widget.onRefresh,
+        showReorderIndicator: draggable,
+      );
+      if (!draggable) return KeyedSubtree(key: key, child: row);
+      final target = Listener(behavior: HitTestBehavior.opaque, child: row);
+      return pc
+          ? ReorderableDragStartListener(
+              key: key,
+              index: index,
+              enabled: !_saving,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.grab,
+                child: target,
               ),
-              Text(
-                '${withPhoto.length}장',
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 12,
+            )
+          : ReorderableDelayedDragStartListener(
+              key: key,
+              index: index,
+              enabled: !_saving,
+              child: target,
+            );
+    }
+
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      sliver: DecoratedSliver(
+        decoration: BoxDecoration(
+          color: pc ? PcDesign.card : AppColors.surface,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        sliver: SliverPadding(
+          padding: const EdgeInsets.all(16),
+          sliver: SliverMainAxisGroup(
+            key: const Key('catalog-photo-list'),
+            slivers: [
+              SliverToBoxAdapter(child: header),
+              if (canReorder)
+                SliverReorderableList(
+                  key: const Key('catalog-inline-photo-order'),
+                  itemBuilder: item,
+                  itemCount: records.length,
+                  onReorderItem: _move,
+                  proxyDecorator: (child, _, animation) => Material(
+                    color: pc ? PcDesign.raised : AppColors.surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      side: BorderSide(
+                        color: pc ? PcDesign.accent : AppColors.messier,
+                      ),
+                    ),
+                    elevation: 5,
+                    child: child,
+                  ),
+                )
+              else
+                SliverList.builder(
+                  itemCount: records.length,
+                  itemBuilder: item,
                 ),
-              ),
             ],
           ),
-          const Divider(height: 16, color: AppColors.textSecondary),
-          if (representative != null) ...[
-            const Text(
-              '대표 사진',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-            ),
-            const SizedBox(height: 8),
-            _RepresentativePhoto(
-              record: representative!,
-              allRecords: records,
-              onRefresh: onRefresh,
-            ),
-            const SizedBox(height: 16),
-          ],
-          if (withPhoto.length > 1) ...[
-            const Text(
-              '썸네일 (길게 눌러 대표 지정)',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 80,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: withPhoto.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final record = withPhoto[index];
-                  return _ThumbnailTile(
-                    record: record,
-                    allRecords: records,
-                    isRepresentative: record.isRepresentative,
-                    onRefresh: onRefresh,
-                    onSetRepresentative: () => onSetRepresentative(record.id),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-          ...records.map(
-            (record) => _PhotoItem(
-              record: record,
-              allRecords: records,
-              onRefresh: onRefresh,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -750,11 +882,14 @@ class _PhotoItem extends StatelessWidget {
     required this.record,
     required this.allRecords,
     required this.onRefresh,
+    required this.showReorderIndicator,
   });
 
   final ShootingRecord record;
   final List<ShootingRecord> allRecords;
   final VoidCallback onRefresh;
+
+  final bool showReorderIndicator;
 
   @override
   Widget build(BuildContext context) {
@@ -797,6 +932,15 @@ class _PhotoItem extends StatelessWidget {
                 ],
               ),
             ),
+            if (showReorderIndicator)
+              const Padding(
+                padding: EdgeInsets.only(left: 8, right: 8),
+                child: Icon(
+                  Icons.drag_indicator,
+                  color: AppColors.textSecondary,
+                  size: 20,
+                ),
+              ),
             if (hasPhoto)
               const Icon(
                 Icons.chevron_right,
@@ -920,30 +1064,29 @@ class _AddPhotoFab extends StatelessWidget {
     BuildContext context,
     CatalogDetailViewModel viewModel,
   ) async {
-    final savedRecords = await Navigator.of(context)
-        .push<List<ShootingRecord>>(
-          PageRouteBuilder<List<ShootingRecord>>(
-            pageBuilder: (context, animation, secondaryAnimation) {
-              return PcPhotoRegistrationScreen(
-                initialObject: viewModel.object,
-                popWhenFinished: true,
-              );
-            },
-            transitionsBuilder:
-                (context, animation, secondaryAnimation, child) {
-                  return FadeTransition(
-                    opacity: CurvedAnimation(
-                      parent: animation,
-                      curve: Curves.easeOutCubic,
-                    ),
-                    child: child,
-                  );
-                },
-            transitionDuration: const Duration(milliseconds: 260),
-          ),
-        );
+    final savedRecords = await Navigator.of(context).push<List<ShootingRecord>>(
+      PageRouteBuilder<List<ShootingRecord>>(
+        pageBuilder: (context, animation, secondaryAnimation) {
+          return PcPhotoRegistrationScreen(
+            initialObject: viewModel.object,
+            popWhenFinished: true,
+          );
+        },
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          return FadeTransition(
+            opacity: CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+            ),
+            child: child,
+          );
+        },
+        transitionDuration: const Duration(milliseconds: 260),
+      ),
+    );
 
-    if (!context.mounted || savedRecords == null || savedRecords.isEmpty) return;
+    if (!context.mounted || savedRecords == null || savedRecords.isEmpty)
+      return;
     await viewModel.refreshAfterPhotoRegistration();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

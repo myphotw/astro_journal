@@ -11,24 +11,23 @@ import 'package:provider/provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/models/equipment.dart';
 import '../../../data/models/exif_info.dart';
-import '../../../data/models/observation_site.dart';
 import '../../../data/models/plate_solve_queue.dart';
 import '../../../data/models/plate_solve_result.dart';
 import '../../../data/models/shooting_record.dart';
 import '../../../data/models/sync_outbox_item.dart';
-import '../../../data/repositories/observation_site_repository.dart';
 import '../../../data/repositories/sync_outbox_repository.dart';
 import '../../../services/app_logger.dart';
 import '../../../services/google_maps_key_readiness.dart';
-import '../../../services/geocoding_service.dart';
 import '../../../services/gallery_incremental_refresh_service.dart';
 import '../../../services/metadata_field_trace.dart';
 import '../../../services/metadata_format.dart';
+import '../../../services/photo_capture_location.dart';
 import '../../../services/photo_overlay_service.dart';
 import '../../../services/tc_backend_sync_coordinator.dart';
 import '../../../shared/widgets/integration_minutes_field.dart';
 import '../../../shared/widgets/app_file_image.dart';
 import '../../../shared/widgets/material_date_time_picker_field.dart';
+import '../../../shared/widgets/photo_capture_location_text.dart';
 import '../../settings/viewmodel/equipment_view_model.dart';
 import '../models/gallery_equipment_selection.dart';
 import '../viewmodel/gallery_detail_view_model.dart';
@@ -144,7 +143,7 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
   late TextEditingController _latCtrl;
   late TextEditingController _lngCtrl;
 
-  bool _isGeocoding = false;
+  bool _siteReplaced = false;
   bool _isSaving = false;
   bool _controllersReady = false;
   late ShootingRecord _record;
@@ -352,6 +351,7 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
   }
 
   void _initControllers() {
+    _siteReplaced = false;
     final exif = _record.exif;
     _capturedAt = _record.capturedAt;
     _equipmentSelection = GalleryEquipmentSelection.fromExif(exif);
@@ -360,10 +360,11 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
         exif?.exposure ?? '',
       );
       _memoCtrl.text = _record.memo;
-      _locationNameCtrl.text = exif?.locationName ?? _record.location ?? '';
+      _locationNameCtrl.text =
+          PhotoCaptureLocation.savedName(exif, _record.location) ?? '';
       _addressCtrl.text = exif?.address ?? '';
-      _latCtrl.text = exif?.lat != null ? exif!.lat!.toStringAsFixed(6) : '';
-      _lngCtrl.text = exif?.lng != null ? exif!.lng!.toStringAsFixed(6) : '';
+      _latCtrl.text = exif?.lat?.toString() ?? '';
+      _lngCtrl.text = exif?.lng?.toString() ?? '';
       return;
     }
 
@@ -372,14 +373,14 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
     );
     _memoCtrl = TextEditingController(text: _record.memo);
     _locationNameCtrl = TextEditingController(
-      text: exif?.locationName ?? _record.location ?? '',
+      text: PhotoCaptureLocation.savedName(exif, _record.location) ?? '',
     );
     _addressCtrl = TextEditingController(text: exif?.address ?? '');
     _latCtrl = TextEditingController(
-      text: exif?.lat != null ? exif!.lat!.toStringAsFixed(6) : '',
+      text: exif?.lat?.toString() ?? '',
     );
     _lngCtrl = TextEditingController(
-      text: exif?.lng != null ? exif!.lng!.toStringAsFixed(6) : '',
+      text: exif?.lng?.toString() ?? '',
     );
     _controllersReady = true;
   }
@@ -436,11 +437,23 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
     final lngText = _lngCtrl.text.trim();
     final lat = double.tryParse(latText);
     final lng = double.tryParse(lngText);
-    if ((latText.isNotEmpty && lat == null) ||
-        (lngText.isNotEmpty && lng == null) ||
-        (lat == null) != (lng == null) ||
-        (lat != null && (lat < -90 || lat > 90)) ||
-        (lng != null && (lng < -180 || lng > 180))) {
+    final existing = _record.exif;
+    final locationNameEdited =
+        _siteReplaced ||
+        _locationNameCtrl.text !=
+            (PhotoCaptureLocation.savedName(existing, _record.location) ?? '');
+    final addressEdited =
+        _siteReplaced || _addressCtrl.text != (existing?.address ?? '');
+    final locationName = _locationNameCtrl.text.trim();
+    final address = _addressCtrl.text.trim();
+    final coordinatesEdited =
+        latText != (existing?.lat?.toString() ?? '') ||
+        lngText != (existing?.lng?.toString() ?? '');
+    if (coordinatesEdited &&
+        ((latText.isNotEmpty && lat == null) ||
+            (lngText.isNotEmpty && lng == null) ||
+            (lat == null) != (lng == null) ||
+            (lat != null && !PhotoCaptureLocation.hasCoordinates(lat, lng)))) {
       messenger.showSnackBar(
         const SnackBar(content: Text('위도와 경도를 올바르게 입력해주세요.')),
       );
@@ -456,8 +469,17 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
       return;
     }
 
-    final existing = _record.exif;
-    final updatedExif = ExifInfo(
+    final captureLocation = PhotoCaptureLocation(
+      latitude: lat,
+      longitude: lng,
+      name: locationNameEdited
+          ? (locationName.isEmpty ? null : locationName)
+          : existing?.locationName,
+      address: addressEdited
+          ? (address.isEmpty ? null : address)
+          : existing?.address,
+    );
+    final editedMetadata = ExifInfo(
       filename: existing?.filename ?? '',
       originalFilename: existing?.originalFilename ?? existing?.filename,
       size: existing?.size ?? '',
@@ -480,15 +502,8 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
       integrationSeconds: MetadataFormat.integrationSecondsFromMinutesInput(
         exposureText,
       ),
-      lat: lat,
-      lng: lng,
-      locationName: _locationNameCtrl.text.trim().isEmpty
-          ? null
-          : _locationNameCtrl.text.trim(),
-      address: _addressCtrl.text.trim().isEmpty
-          ? null
-          : _addressCtrl.text.trim(),
-      addressIsCanonical: true,
+      ra: existing?.ra,
+      dec: existing?.dec,
       stackNum: existing?.stackNum,
       singleExpSec: existing?.singleExpSec,
       filter: existing?.filter,
@@ -497,14 +512,17 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
       ownerNameJson: existing?.ownerNameJson,
       makerNoteJson: existing?.makerNoteJson,
     );
+    final updatedExif = captureLocation.applyTo(
+      editedMetadata,
+      addressIsCanonical:
+          addressEdited || (existing?.addressIsCanonical ?? false),
+    );
 
     final updatedRecord = _record.copyWith(
       capturedAt: capturedAt,
       memo: _memoCtrl.text.trim(),
-      location: _locationNameCtrl.text.trim().isEmpty
-          ? null
-          : _locationNameCtrl.text.trim(),
-      clearLocation: _locationNameCtrl.text.trim().isEmpty,
+      location: locationNameEdited ? locationName : _record.location,
+      clearLocation: locationNameEdited && locationName.isEmpty,
       exif: updatedExif,
     );
 
@@ -525,49 +543,6 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
       _editMode = false;
     });
     messenger.showSnackBar(const SnackBar(content: Text('저장되었습니다.')));
-  }
-
-  Future<void> _reverseGeocode(BuildContext context) async {
-    final lat = double.tryParse(_latCtrl.text.trim());
-    final lng = double.tryParse(_lngCtrl.text.trim());
-    final messenger = ScaffoldMessenger.of(context);
-
-    if (lat == null || lng == null) {
-      messenger.showSnackBar(const SnackBar(content: Text('위도/경도를 먼저 입력하세요.')));
-      return;
-    }
-
-    final geocodingService = context.read<GeocodingService>();
-
-    setState(() => _isGeocoding = true);
-
-    try {
-      final result = await geocodingService.getLocationInfo(lat, lng);
-      if (!mounted) return;
-      if (result != null) {
-        _locationNameCtrl.text = result.locationName;
-        _addressCtrl.text = result.address;
-      } else {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('위치 정보를 찾을 수 없습니다.')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('Geocoding 오류가 발생했습니다.')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isGeocoding = false);
-    }
-  }
-
-  void _onMapLocationChanged(double lat, double lng) {
-    setState(() {
-      _latCtrl.text = lat.toStringAsFixed(6);
-      _lngCtrl.text = lng.toStringAsFixed(6);
-    });
   }
 
   @override
@@ -726,11 +701,9 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
                           addressCtrl: _addressCtrl,
                           latCtrl: _latCtrl,
                           lngCtrl: _lngCtrl,
-                          isGeocoding: _isGeocoding,
-                          onReverseGeocode: () => _reverseGeocode(context),
+                          onSelectSite: () => _siteReplaced = true,
                           onChangeTarget: () =>
                               _showChangeTargetSheet(context, galleryVm),
-                          onMapLocationChanged: _onMapLocationChanged,
                         );
                       }
                       return _ViewBody(
@@ -1341,17 +1314,17 @@ class _ViewBody extends StatelessWidget {
         GalleryPlateSolveSection(record: record),
       ],
       const SizedBox(height: 12),
-      if (record.exif?.lat != null && record.exif?.lng != null)
+      if (PhotoCaptureLocation.hasCoordinates(record.exif?.lat, record.exif?.lng))
         _LocationMapCard(
           lat: record.exif!.lat!,
           lng: record.exif!.lng!,
-          locationName: record.exif?.locationName ?? record.location,
+          locationName: PhotoCaptureLocation.savedName(record.exif, record.location),
           address: record.exif?.address,
         )
       else
         _NoLocationCard(
           key: const Key('gallery-detail-location'),
-          locationName: record.exif?.locationName ?? record.location,
+          locationName: PhotoCaptureLocation.savedName(record.exif, record.location),
           address: record.exif?.address,
         ),
     ];
@@ -1979,10 +1952,8 @@ class _EditBody extends StatelessWidget {
     required this.addressCtrl,
     required this.latCtrl,
     required this.lngCtrl,
-    required this.isGeocoding,
-    required this.onReverseGeocode,
+    required this.onSelectSite,
     required this.onChangeTarget,
-    required this.onMapLocationChanged,
   });
 
   final ShootingRecord record;
@@ -1999,10 +1970,8 @@ class _EditBody extends StatelessWidget {
   final TextEditingController addressCtrl;
   final TextEditingController latCtrl;
   final TextEditingController lngCtrl;
-  final bool isGeocoding;
-  final VoidCallback onReverseGeocode;
+  final VoidCallback onSelectSite;
   final VoidCallback onChangeTarget;
-  final void Function(double lat, double lng) onMapLocationChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -2069,100 +2038,13 @@ class _EditBody extends StatelessWidget {
         _EditField(controller: memoCtrl, hint: '메모를 입력하세요', maxLines: 3),
         const SizedBox(height: 16),
 
-        // 촬영지명
-        _EditSection(title: '촬영지명'),
-        _EditField(controller: locationNameCtrl, hint: '예: 탄도항, 안반데기'),
-        const SizedBox(height: 16),
-
-        // 주소 검색 + 광해지도 즐겨찾기
-        _EditSection(title: '주소'),
-        _EditAddressSearchSection(
-          locationNameCtrl: locationNameCtrl,
-          addressCtrl: addressCtrl,
-          latCtrl: latCtrl,
-          lngCtrl: lngCtrl,
-        ),
-        const SizedBox(height: 16),
-
-        // 좌표
-        _EditSection(title: '좌표'),
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    '위도',
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  _EditField(
-                    controller: latCtrl,
-                    hint: '37.000000',
-                    keyboard: const TextInputType.numberWithOptions(
-                      decimal: true,
-                      signed: true,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    '경도',
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  _EditField(
-                    controller: lngCtrl,
-                    hint: '126.000000',
-                    keyboard: const TextInputType.numberWithOptions(
-                      decimal: true,
-                      signed: true,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: isGeocoding ? null : onReverseGeocode,
-            icon: isGeocoding
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 1.5),
-                  )
-                : const Icon(Icons.location_searching_outlined, size: 16),
-            label: Text(isGeocoding ? '조회 중...' : '좌표로 촬영지명 자동 조회'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.textSecondary,
-              side: BorderSide(color: AppColors.textSecondary.withAlpha(80)),
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // 지도 (좌표 있을 때)
-        _MapEditSection(
-          latCtrl: latCtrl,
-          lngCtrl: lngCtrl,
-          onLocationChanged: onMapLocationChanged,
+        _EditSection(title: '촬영 장소'),
+        PhotoCaptureLocationFields(
+          latitude: latCtrl,
+          longitude: lngCtrl,
+          address: addressCtrl,
+          locationName: locationNameCtrl,
+          onSelectSite: onSelectSite,
         ),
 
         const SizedBox(height: 32),
@@ -2170,465 +2052,6 @@ class _EditBody extends StatelessWidget {
     );
   }
 }
-
-// ── 주소 검색 + 즐겨찾기 ─────────────────────────────────────────────────────
-
-class _EditAddressSearchSection extends StatefulWidget {
-  const _EditAddressSearchSection({
-    required this.locationNameCtrl,
-    required this.addressCtrl,
-    required this.latCtrl,
-    required this.lngCtrl,
-  });
-
-  final TextEditingController locationNameCtrl;
-  final TextEditingController addressCtrl;
-  final TextEditingController latCtrl;
-  final TextEditingController lngCtrl;
-
-  @override
-  State<_EditAddressSearchSection> createState() =>
-      _EditAddressSearchSectionState();
-}
-
-class _EditAddressSearchSectionState extends State<_EditAddressSearchSection> {
-  final _searchCtrl = TextEditingController();
-  final _searchFocus = FocusNode();
-  Timer? _searchDebounce;
-  var _suppressSearch = false;
-  var _isSearching = false;
-  String? _searchError;
-  List<LocationSearchSuggestion> _suggestions = const [];
-  List<ObservationSite> _favorites = const [];
-  var _favoritesLoading = true;
-  String? _selectedFavoriteId;
-  var _favoritesMenuOpen = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _searchCtrl.addListener(_onSearchTextChanged);
-    // 기존 주소가 있으면 검색창에 표시
-    final existing = widget.addressCtrl.text.trim();
-    if (existing.isNotEmpty) {
-      _suppressSearch = true;
-      _searchCtrl.text = existing;
-      _suppressSearch = false;
-    }
-    unawaited(_loadFavorites());
-  }
-
-  Future<void> _loadFavorites() async {
-    try {
-      final list = (await context.read<ObservationSiteRepository>().list())
-          .where((site) => site.isFavorite)
-          .toList();
-      if (!mounted) return;
-      setState(() {
-        _favorites = list;
-        _favoritesLoading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _favorites = const [];
-        _favoritesLoading = false;
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _searchDebounce?.cancel();
-    _searchCtrl.removeListener(_onSearchTextChanged);
-    _searchCtrl.dispose();
-    _searchFocus.dispose();
-    super.dispose();
-  }
-
-  void _onSearchTextChanged() {
-    if (_suppressSearch) return;
-    _searchDebounce?.cancel();
-    final query = _searchCtrl.text.trim();
-    if (query.length < 2) {
-      if (_suggestions.isNotEmpty || _isSearching || _searchError != null) {
-        setState(() {
-          _suggestions = const [];
-          _isSearching = false;
-          _searchError = null;
-        });
-      }
-      return;
-    }
-    _searchDebounce = Timer(
-      const Duration(milliseconds: 350),
-      () => unawaited(_fetchSuggestions(query)),
-    );
-  }
-
-  Future<void> _fetchSuggestions(String query) async {
-    if (!mounted) return;
-    setState(() {
-      _isSearching = true;
-      _searchError = null;
-    });
-    try {
-      final results = await context
-          .read<GeocodingService>()
-          .autocompleteLocations(query);
-      if (!mounted || _searchCtrl.text.trim() != query) return;
-      setState(() {
-        _isSearching = false;
-        _suggestions = results;
-        _searchError = results.isEmpty ? '검색 결과가 없습니다.' : null;
-      });
-    } catch (_) {
-      if (!mounted || _searchCtrl.text.trim() != query) return;
-      setState(() {
-        _isSearching = false;
-        _suggestions = const [];
-        _searchError = '주소 검색에 실패했습니다.';
-      });
-    }
-  }
-
-  Future<void> _selectSuggestion(LocationSearchSuggestion suggestion) async {
-    _suppressSearch = true;
-    _searchCtrl.text = suggestion.mainText;
-    _suppressSearch = false;
-    _searchFocus.unfocus();
-    setState(() {
-      _suggestions = const [];
-      _searchError = null;
-      _isSearching = true;
-      _selectedFavoriteId = null;
-    });
-
-    try {
-      GeocodeForwardResult? result;
-      if (suggestion.hasCoordinates) {
-        result = GeocodeForwardResult(
-          latitude: suggestion.latitude!,
-          longitude: suggestion.longitude!,
-          formattedAddress: suggestion.secondaryText ?? suggestion.mainText,
-          placeName: suggestion.mainText,
-        );
-      } else if (suggestion.hasPlaceId) {
-        result = await context.read<GeocodingService>().getPlaceDetails(
-          suggestion.placeId!,
-        );
-      }
-
-      if (!mounted) return;
-      if (result == null) {
-        setState(() {
-          _isSearching = false;
-          _searchError = '장소 정보를 불러오지 못했습니다.';
-        });
-        return;
-      }
-
-      final label = result.displayLabel;
-      final cleaned = GeocodingService.cleanDisplayAddress(
-        result.formattedAddress,
-      );
-      widget.addressCtrl.text = cleaned.isNotEmpty
-          ? cleaned
-          : result.formattedAddress;
-      if (widget.locationNameCtrl.text.trim().isEmpty) {
-        widget.locationNameCtrl.text =
-            result.placeName?.trim().isNotEmpty == true
-            ? result.placeName!.trim()
-            : label;
-      }
-      widget.latCtrl.text = result.latitude.toStringAsFixed(6);
-      widget.lngCtrl.text = result.longitude.toStringAsFixed(6);
-      _suppressSearch = true;
-      _searchCtrl.text = widget.addressCtrl.text;
-      _suppressSearch = false;
-      setState(() => _isSearching = false);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _isSearching = false;
-        _searchError = '장소 정보를 불러오지 못했습니다.';
-      });
-    }
-  }
-
-  void _applyFavorite(ObservationSite favorite) {
-    _searchFocus.unfocus();
-    setState(() {
-      _suggestions = const [];
-      _searchError = null;
-      _selectedFavoriteId = favorite.id;
-      _favoritesMenuOpen = false;
-    });
-    widget.locationNameCtrl.text = favorite.name;
-    widget.addressCtrl.text = favorite.name;
-    widget.latCtrl.text = favorite.latitude.toStringAsFixed(6);
-    widget.lngCtrl.text = favorite.longitude.toStringAsFixed(6);
-    _suppressSearch = true;
-    _searchCtrl.text = favorite.name;
-    _suppressSearch = false;
-  }
-
-  void _toggleFavoritesMenu() {
-    _searchFocus.unfocus();
-    setState(() {
-      _favoritesMenuOpen = !_favoritesMenuOpen;
-      if (_favoritesMenuOpen) {
-        _suggestions = const [];
-        _searchError = null;
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final query = _searchCtrl.text.trim();
-    final showSuggestions =
-        !_favoritesMenuOpen &&
-        query.length >= 2 &&
-        (_isSearching || _suggestions.isNotEmpty || _searchError != null);
-    final selectedFavorite = _selectedFavoriteId == null
-        ? null
-        : _favorites.where((f) => f.id == _selectedFavoriteId).firstOrNull;
-    final menuMaxHeight = math.min(
-      220.0,
-      MediaQuery.sizeOf(context).height * 0.28,
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_favoritesLoading)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 12),
-            child: LinearProgressIndicator(minHeight: 2),
-          )
-        else if (_favorites.isNotEmpty) ...[
-          // 선택창 너비와 동일한 인라인 드롭다운 (시스템 Overlay 미사용)
-          InkWell(
-            onTap: _toggleFavoritesMenu,
-            borderRadius: BorderRadius.circular(4),
-            child: InputDecorator(
-              isFocused: _favoritesMenuOpen,
-              decoration: InputDecoration(
-                labelText: '광해지도 즐겨찾기',
-                hintText: '자주 가는 촬영지 선택',
-                prefixIcon: const Icon(Icons.star_outline, size: 20),
-                suffixIcon: Icon(
-                  _favoritesMenuOpen
-                      ? Icons.keyboard_arrow_up
-                      : Icons.keyboard_arrow_down,
-                  size: 22,
-                ),
-                border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-              ),
-              child: Text(
-                selectedFavorite?.name ?? '자주 가는 촬영지 선택',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: selectedFavorite == null
-                      ? AppColors.textSecondary
-                      : AppColors.textPrimary,
-                  fontSize: 14,
-                ),
-              ),
-            ),
-          ),
-          if (_favoritesMenuOpen) ...[
-            const SizedBox(height: 4),
-            Material(
-              color: AppColors.surface,
-              elevation: 2,
-              borderRadius: BorderRadius.circular(8),
-              clipBehavior: Clip.antiAlias,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: menuMaxHeight),
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  itemCount: _favorites.length,
-                  separatorBuilder: (_, _) => const Divider(
-                    height: 1,
-                    thickness: 1,
-                    color: Color(0x14FFFFFF),
-                  ),
-                  itemBuilder: (context, index) {
-                    final fav = _favorites[index];
-                    final selected = fav.id == _selectedFavoriteId;
-                    return InkWell(
-                      onTap: () => _applyFavorite(fav),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              selected ? Icons.star : Icons.star_outline,
-                              size: 18,
-                              color: selected
-                                  ? AppColors.solar
-                                  : AppColors.textSecondary,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                fav.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: AppColors.textPrimary,
-                                  fontSize: 13,
-                                  fontWeight: selected
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                            if (selected)
-                              const Icon(
-                                Icons.check,
-                                size: 16,
-                                color: AppColors.messier,
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 4),
-          Text(
-            '선택하면 촬영지명·주소·좌표가 자동으로 채워집니다.',
-            style: TextStyle(
-              color: AppColors.textSecondary.withValues(alpha: 0.9),
-              fontSize: 11,
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-        TextField(
-          controller: _searchCtrl,
-          focusNode: _searchFocus,
-          textInputAction: TextInputAction.search,
-          onSubmitted: (value) {
-            final q = value.trim();
-            if (q.length >= 2) unawaited(_fetchSuggestions(q));
-          },
-          onTap: () {
-            if (_favoritesMenuOpen) {
-              setState(() => _favoritesMenuOpen = false);
-            }
-          },
-          decoration: InputDecoration(
-            labelText: '주소 검색',
-            hintText: '예: 광명시, 설악산',
-            prefixIcon: const Icon(Icons.search, size: 20),
-            suffixIcon: _isSearching
-                ? const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  )
-                : (_searchCtrl.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear, size: 18),
-                          onPressed: () {
-                            _suppressSearch = true;
-                            _searchCtrl.clear();
-                            _suppressSearch = false;
-                            setState(() {
-                              _suggestions = const [];
-                              _searchError = null;
-                              _isSearching = false;
-                            });
-                            _searchFocus.requestFocus();
-                          },
-                        )
-                      : null),
-            border: const OutlineInputBorder(),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 10,
-            ),
-          ),
-          onChanged: (value) {
-            // 직접 입력한 검색어를 주소 필드로도 유지
-            widget.addressCtrl.text = value.trim();
-            if (_favoritesMenuOpen) {
-              setState(() => _favoritesMenuOpen = false);
-            }
-          },
-        ),
-        if (showSuggestions) ...[
-          const SizedBox(height: 4),
-          Material(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(8),
-            child: Column(
-              children: [
-                if (_searchError != null && _suggestions.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(
-                      _searchError!,
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 13,
-                      ),
-                    ),
-                  )
-                else
-                  ..._suggestions.map(
-                    (s) => ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.place_outlined, size: 20),
-                      title: Text(
-                        s.mainText,
-                        style: const TextStyle(fontSize: 14),
-                      ),
-                      subtitle: s.secondaryText == null
-                          ? null
-                          : Text(
-                              GeocodingService.cleanDisplayAddress(
-                                s.secondaryText!,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 12,
-                              ),
-                            ),
-                      onTap: () => unawaited(_selectSuggestion(s)),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-// ── 촬영 대상 편집 행 ────────────────────────────────────────────────────────
 
 class _TargetEditRow extends StatelessWidget {
   const _TargetEditRow({
@@ -2681,151 +2104,6 @@ class _TargetEditRow extends StatelessWidget {
   }
 }
 
-// ── 지도 편집 위젯 ────────────────────────────────────────────────────────────
-
-class _MapEditSection extends StatefulWidget {
-  const _MapEditSection({
-    required this.latCtrl,
-    required this.lngCtrl,
-    required this.onLocationChanged,
-  });
-
-  final TextEditingController latCtrl;
-  final TextEditingController lngCtrl;
-  final void Function(double lat, double lng) onLocationChanged;
-
-  @override
-  State<_MapEditSection> createState() => _MapEditSectionState();
-}
-
-class _MapEditSectionState extends State<_MapEditSection> {
-  GoogleMapController? _mapController;
-  LatLng? _markerPosition;
-  bool _mapReady = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _updateMarkerFromControllers();
-    widget.latCtrl.addListener(_onControllerChanged);
-    widget.lngCtrl.addListener(_onControllerChanged);
-  }
-
-  @override
-  void dispose() {
-    widget.latCtrl.removeListener(_onControllerChanged);
-    widget.lngCtrl.removeListener(_onControllerChanged);
-    _mapController?.dispose();
-    super.dispose();
-  }
-
-  void _onControllerChanged() {
-    final lat = double.tryParse(widget.latCtrl.text);
-    final lng = double.tryParse(widget.lngCtrl.text);
-    if (lat != null && lng != null) {
-      final newPos = LatLng(lat, lng);
-      if (_markerPosition != newPos) {
-        setState(() => _markerPosition = newPos);
-        if (_mapReady) {
-          _mapController?.animateCamera(CameraUpdate.newLatLng(newPos));
-        }
-      }
-    }
-  }
-
-  void _updateMarkerFromControllers() {
-    final lat = double.tryParse(widget.latCtrl.text);
-    final lng = double.tryParse(widget.lngCtrl.text);
-    if (lat != null && lng != null) {
-      _markerPosition = LatLng(lat, lng);
-    }
-  }
-
-  void _onMapTap(LatLng pos) {
-    setState(() => _markerPosition = pos);
-    widget.onLocationChanged(pos.latitude, pos.longitude);
-  }
-
-  void _onMarkerDragEnd(LatLng pos) {
-    setState(() => _markerPosition = pos);
-    widget.onLocationChanged(pos.latitude, pos.longitude);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_markerPosition == null) {
-      return Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Row(
-          children: [
-            Icon(Icons.map_outlined, size: 16, color: AppColors.textSecondary),
-            SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '위도/경도를 입력하면 지도에서 위치를 확인하고 수정할 수 있습니다.',
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const _EditSection(title: '지도에서 위치 수정'),
-        const SizedBox(height: 4),
-        const Text(
-          '지도를 탭하거나 핀을 드래그하여 위치를 수정하세요. 확대·축소로 넓은 범위도 확인할 수 있습니다.',
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
-        ),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: SizedBox(
-            height: 220,
-            child: GoogleMap(
-              initialCameraPosition: CameraPosition(
-                target: _markerPosition!,
-                zoom: 12,
-              ),
-              markers: {
-                Marker(
-                  markerId: const MarkerId('edit_location'),
-                  position: _markerPosition!,
-                  draggable: true,
-                  onDragEnd: _onMarkerDragEnd,
-                ),
-              },
-              onTap: _onMapTap,
-              onMapCreated: (controller) {
-                _mapController = controller;
-                setState(() => _mapReady = true);
-              },
-              // 부모 ListView가 드래그를 가로채지 않도록 지도가 제스처를 우선 점유
-              gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-                Factory<OneSequenceGestureRecognizer>(
-                  EagerGestureRecognizer.new,
-                ),
-              },
-              zoomControlsEnabled: true,
-              zoomGesturesEnabled: true,
-              scrollGesturesEnabled: true,
-              myLocationButtonEnabled: false,
-              mapToolbarEnabled: false,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _EditSection extends StatelessWidget {
   const _EditSection({required this.title});
   final String title;
@@ -2850,20 +2128,17 @@ class _EditField extends StatelessWidget {
   const _EditField({
     required this.controller,
     required this.hint,
-    this.keyboard,
     this.maxLines = 1,
   });
 
   final TextEditingController controller;
   final String hint;
-  final TextInputType? keyboard;
   final int maxLines;
 
   @override
   Widget build(BuildContext context) {
     return TextField(
       controller: controller,
-      keyboardType: keyboard,
       maxLines: maxLines,
       style: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
       decoration: InputDecoration(
@@ -3414,7 +2689,7 @@ class _LocationMapCardState extends State<_LocationMapCard> {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  '촬영 위치',
+                  '촬영 장소',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: AppColors.textSecondary,
                     letterSpacing: 0.5,
@@ -3423,26 +2698,13 @@ class _LocationMapCardState extends State<_LocationMapCard> {
               ],
             ),
           ),
-          if (widget.locationName != null && widget.locationName!.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
-              child: Text(
-                widget.locationName!,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
+            child: PhotoCaptureLocationText(
+              locationName: widget.locationName,
+              address: widget.address,
             ),
-          if (widget.address != null && widget.address!.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-              child: Text(
-                widget.address!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
             child: Row(
@@ -3540,10 +2802,6 @@ class _NoLocationCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final hasLocation =
-        (locationName != null && locationName!.isNotEmpty) ||
-        (address != null && address!.isNotEmpty);
-
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -3563,7 +2821,7 @@ class _NoLocationCard extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Text(
-                '촬영 위치',
+                '촬영 장소',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: AppColors.textSecondary,
                   letterSpacing: 0.5,
@@ -3572,28 +2830,10 @@ class _NoLocationCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          if (hasLocation) ...[
-            if (locationName != null && locationName!.isNotEmpty)
-              Text(
-                locationName!,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            if (address != null && address!.isNotEmpty)
-              Text(
-                address!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: AppColors.textSecondary,
-                ),
-              ),
-          ] else
-            Text(
-              '미입력',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: AppColors.textSecondary,
-              ),
-            ),
+          PhotoCaptureLocationText(
+            locationName: locationName,
+            address: address,
+          ),
         ],
       ),
     );

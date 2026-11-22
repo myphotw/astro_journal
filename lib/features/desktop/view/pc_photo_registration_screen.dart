@@ -6,18 +6,15 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/constants/detect_method.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/equipment.dart';
 import '../../../data/models/catalog_object.dart';
-import '../../../data/models/observation_site.dart';
 import '../../../data/models/shooting_record.dart';
 import '../../../data/repositories/equipment_repository.dart';
-import '../../../data/repositories/observation_site_repository.dart';
-import '../../../services/geocoding_service.dart';
+import '../../../shared/widgets/photo_capture_location_text.dart';
 import '../../../services/metadata_format.dart';
 import '../../../services/photo_registration_service.dart';
 import '../../catalog/viewmodel/catalog_view_model.dart';
@@ -58,12 +55,12 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
   final _integration = TextEditingController();
   final _focalLength = TextEditingController();
   final _locationName = TextEditingController();
+  final _address = TextEditingController();
   final _latitude = TextEditingController();
   final _longitude = TextEditingController();
   final _memo = TextEditingController();
 
   List<Equipment> _equipment = const [];
-  List<ObservationSite> _sites = const [];
   var _selectedIndex = 0;
   var _isImporting = false;
   var _isSaving = false;
@@ -76,15 +73,12 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
   final _externalExifListeners = <RegistrationSession, VoidCallback>{};
   final _savedRecords = <ShootingRecord>[];
   final _saveErrors = <RegistrationSession, String>{};
-  final _isGeocoding = ValueNotifier(false);
-  final _geocodedLocation = ValueNotifier<String?>(null);
-  final _showMap = ValueNotifier(true);
 
   RegistrationSession? get _session => _sessions.isEmpty ? null : _sessions[_selectedIndex];
   bool get _isWindowsLayout => Theme.of(context).platform == TargetPlatform.windows;
   Iterable<TextEditingController> get _controllers => [
     _stack, _singleExposure, _integration, _focalLength,
-    _locationName, _latitude, _longitude, _memo,
+    _locationName, _address, _latitude, _longitude, _memo,
   ];
 
   @override
@@ -108,7 +102,6 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
     _integration.addListener(_trackManualIntegrationChange);
     if (_sessions.isNotEmpty) _syncControllersFromSession();
     unawaited(_loadFormOptions());
-    if (_sessions.isNotEmpty) unawaited(_fetchLocationName());
   }
 
   @override
@@ -124,9 +117,6 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
         ..removeListener(_syncCurrentSession)
         ..dispose();
     }
-    _isGeocoding.dispose();
-    _geocodedLocation.dispose();
-    _showMap.dispose();
     if (widget.initialSessions == null) {
       for (final session in _sessions) {
         session.disposeNotifiers();
@@ -139,13 +129,11 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
     final photoVm = context.read<PhotoFirstRegistrationViewModel>();
     final results = await Future.wait([
       context.read<EquipmentRepository>().getAll(activeOnly: true),
-      context.read<ObservationSiteRepository>().list(),
       if (photoVm.allObjects.isEmpty) photoVm.loadCatalog(),
     ]);
     if (!mounted) return;
     setState(() {
       _equipment = results[0] as List<Equipment>;
-      _sites = results[1] as List<ObservationSite>;
     });
   }
 
@@ -286,7 +274,6 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
     }
     if (mounted && _sessions.contains(session) && identical(session, _session)) {
       setState(_syncControllersFromSession);
-      unawaited(_fetchLocationName());
     }
   }
 
@@ -295,9 +282,7 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
     setState(() {
       _selectedIndex = index;
       _syncControllersFromSession();
-      _geocodedLocation.value = null;
     });
-    unawaited(_fetchLocationName());
   }
 
   void _syncControllersFromSession() {
@@ -310,8 +295,9 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
       _integration.text = session.totalExpMinutesDigits ?? '';
       _focalLength.text = session.focalDigits ?? '';
       _locationName.text = session.locationName ?? '';
-      _latitude.text = session.lat?.toStringAsFixed(6) ?? '';
-      _longitude.text = session.lng?.toStringAsFixed(6) ?? '';
+      _address.text = session.address ?? '';
+      _latitude.text = session.lat?.toString() ?? '';
+      _longitude.text = session.lng?.toString() ?? '';
       _memo.text = session.memo ?? '';
     } finally {
       _updatingControllers = false;
@@ -322,39 +308,6 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
     if (session.capturedAt != null) return;
     final today = DateTime.now();
     session.capturedAt = DateTime(today.year, today.month, today.day);
-  }
-
-  Future<void> _fetchLocationName() async {
-    final current = _session;
-    final lat = current?.lat;
-    final lng = current?.lng;
-    if (current == null || lat == null || lng == null) return;
-    _isGeocoding.value = true;
-    try {
-      final result = await context.read<GeocodingService>().getLocationInfo(lat, lng);
-      if (!mounted || !identical(current, _session) || result == null) return;
-      final label = result.address.trim().isNotEmpty
-          ? result.address.trim()
-          : result.locationName.trim();
-      if (label.isEmpty) return;
-      _geocodedLocation.value = label;
-      final entered = _locationName.text.trim();
-      if (entered.isEmpty || RegExp(r'^[\d\-\s]+$').hasMatch(entered)) {
-        _locationName.text = label;
-      }
-    } finally {
-      if (mounted) _isGeocoding.value = false;
-    }
-  }
-
-  Future<void> _openGoogleMaps() async {
-    final lat = double.tryParse(_latitude.text.trim());
-    final lng = double.tryParse(_longitude.text.trim());
-    if (lat == null || lng == null) return;
-    final uri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$lat,$lng');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
   }
 
   Future<void> _openFullPhoto() async {
@@ -374,6 +327,7 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
     session.totalExpMinutesDigits = _integration.text.trim();
     session.focalDigits = _focalLength.text.trim();
     session.locationName = _locationName.text.trim();
+    session.address = _address.text.trim();
     session.lat = double.tryParse(_latitude.text.trim());
     session.lng = double.tryParse(_longitude.text.trim());
     session.memo = _memo.text.trim();
@@ -742,25 +696,12 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
         if (selectedEquipment == null && session.equipment?.isNotEmpty == true)
           Text('기존 장비명: ${session.equipment}', style: const TextStyle(color: AppColors.textSecondary)),
         const _Section('관측 위치'),
-        _Dropdown<String?>(key: ValueKey('site-${session.payload.photoId}'), label: '저장 관측지', hint: '직접 입력 또는 기존 관측지 선택', value: null, items: [const DropdownMenuItem(value: null, child: Text('직접 입력')), ..._sites.map((site) => DropdownMenuItem(value: site.id, child: Text(site.name)))], onChanged: _applySite),
-        _Field(controller: _locationName, label: '관측지 / 위치명', hint: '예: 경기도 광명시 철산동'),
-        pair(
-          _Field(controller: _latitude, label: '위도', hint: '37.493301', numeric: true),
-          _Field(controller: _longitude, label: '경도', hint: '126.872002', numeric: true),
-        ),
-        ExpansionTile(
-          key: ValueKey('location-tools-${session.payload.photoId}'),
-          title: const Text('주소 검색 · 즐겨찾는 관측지 · 지도'),
-          children: [RegistrationLocationSection(
-            locationNameCtrl: _locationName,
-            latCtrl: _latitude,
-            lngCtrl: _longitude,
-            isGeocoding: _isGeocoding,
-            geocodedLocation: _geocodedLocation,
-            showMap: _showMap,
-            onOpenMaps: _openGoogleMaps,
-            showMapPreview: !_isWindowsLayout,
-          )],
+        PhotoCaptureLocationFields(
+          key: ValueKey('capture-location-${session.payload.photoId}'),
+          latitude: _latitude,
+          longitude: _longitude,
+          address: _address,
+          locationName: _locationName,
         ),
         const _Section('촬영 정보'),
         pair(
@@ -850,16 +791,6 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
     });
   }
 
-  void _applySite(String? id) {
-    if (id == null) return;
-    final site = _sites.where((site) => site.id == id).firstOrNull;
-    if (site == null) return;
-    setState(() {
-      _locationName.text = site.address?.trim().isNotEmpty == true ? site.address! : site.name;
-      _latitude.text = site.latitude.toStringAsFixed(6);
-      _longitude.text = site.longitude.toStringAsFixed(6);
-    });
-  }
 }
 class _DropSurface extends StatelessWidget {
   const _DropSurface({required this.active, required this.child});

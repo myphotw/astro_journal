@@ -14,6 +14,7 @@ import '../../../data/repositories/equipment_repository.dart';
 import '../../../data/repositories/shooting_record_repository.dart';
 import '../../../services/catalog_object_sorter.dart';
 import '../../../services/catalog_search_service.dart';
+import '../../../services/target_photo_order_service.dart';
 import '../models/gallery_equipment_selection.dart';
 
 enum GallerySortOrder {
@@ -70,12 +71,27 @@ class GalleryViewModel extends ChangeNotifier {
     this._catalogRepository,
     this._catalogSearchService, {
     EquipmentRepository? equipmentRepository,
-  }) : _equipmentRepository = equipmentRepository;
+    TargetPhotoOrderService? photoOrder,
+    this.onCanonicalRecordsLoaded,
+  }) : _equipmentRepository = equipmentRepository,
+       _photoOrder = photoOrder {
+    _photoOrder?.addListener(notifyListeners);
+  }
 
   final ShootingRecordRepository _shootingRecordRepository;
   final CatalogRepository _catalogRepository;
   final CatalogSearchService _catalogSearchService;
   final EquipmentRepository? _equipmentRepository;
+  final TargetPhotoOrderService? _photoOrder;
+  final void Function(List<ShootingRecord>)? onCanonicalRecordsLoaded;
+
+  int get photoOrderRevision => _photoOrder?.revision ?? 0;
+
+  @override
+  void dispose() {
+    _photoOrder?.removeListener(notifyListeners);
+    super.dispose();
+  }
 
   bool _isLoading = false;
   bool _loadInProgress = false;
@@ -92,8 +108,6 @@ class GalleryViewModel extends ChangeNotifier {
   GalleryObjectCategory _categoryFilter = GalleryObjectCategory.all;
   String _searchQuery = '';
   bool _favoritesOnly = false;
-  DateTime? _filterDateFrom;
-  DateTime? _filterDateTo;
   String? _filterLocation;
 
   List<ShootingRecord>? _cachedPipelineRecords;
@@ -112,16 +126,13 @@ class GalleryViewModel extends ChangeNotifier {
   GalleryObjectCategory get categoryFilter => _categoryFilter;
   String get searchQuery => _searchQuery;
   bool get favoritesOnly => _favoritesOnly;
-  DateTime? get filterDateFrom => _filterDateFrom;
-  DateTime? get filterDateTo => _filterDateTo;
   String? get filterLocation => _filterLocation;
+  bool get hasCategoryOrLocationFilter =>
+      _categoryFilter != GalleryObjectCategory.all || _filterLocation != null;
   bool get hasActiveFilters =>
-      _categoryFilter != GalleryObjectCategory.all ||
+      hasCategoryOrLocationFilter ||
       _searchQuery.trim().isNotEmpty ||
-      _favoritesOnly ||
-      _filterDateFrom != null ||
-      _filterDateTo != null ||
-      (_filterLocation != null && _filterLocation!.isNotEmpty);
+      _favoritesOnly;
 
   List<CatalogObject> get allCatalogObjects => List.unmodifiable(
         CatalogObjectSorter.sort(
@@ -157,18 +168,6 @@ class GalleryViewModel extends ChangeNotifier {
     }
 
     var records = List<ShootingRecord>.from(_allRecords);
-
-    if (_filterDateFrom != null) {
-      records = records
-          .where((record) => !_isBeforeDate(record.capturedAt, _filterDateFrom!))
-          .toList();
-    }
-
-    if (_filterDateTo != null) {
-      records = records
-          .where((record) => !_isAfterDate(record.capturedAt, _filterDateTo!))
-          .toList();
-    }
 
     if (_filterLocation != null && _filterLocation!.isNotEmpty) {
       records = records
@@ -247,7 +246,7 @@ class GalleryViewModel extends ChangeNotifier {
           object: object,
           representativeRecord: representative,
           photoCount: records.length,
-          records: records,
+          records: _photoOrder?.apply(entry.key, records) ?? records,
         ),
       );
     }
@@ -399,6 +398,11 @@ class GalleryViewModel extends ChangeNotifier {
             : await repository.getAll(),
       );
       final catalogObjects = await _catalogRepository.getAll(listOnly: true);
+      try {
+        await _photoOrder?.load();
+      } catch (_) {
+        // Keep the default order when local preferences cannot load.
+      }
 
       _catalogMap = {for (final object in catalogObjects) object.id: object};
       for (final record in records) {
@@ -408,6 +412,9 @@ class GalleryViewModel extends ChangeNotifier {
         }
       }
       _allRecords = records;
+      // An incremental-only cache can be incomplete before its first full
+      // snapshot. Do not let it replace the catalog's registered totals.
+      if (!afterPull) onCanonicalRecordsLoaded?.call(records);
       _invalidatePipelineCache();
       _hasLoaded = true;
       if (silent) _errorMessage = null;
@@ -527,13 +534,6 @@ class GalleryViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setDateRange({DateTime? from, DateTime? to}) {
-    _filterDateFrom = from;
-    _filterDateTo = to;
-    _invalidatePipelineCache();
-    notifyListeners();
-  }
-
   void setLocationFilter(String? location) {
     _filterLocation = location;
     _invalidatePipelineCache();
@@ -542,10 +542,6 @@ class GalleryViewModel extends ChangeNotifier {
 
   void clearFilters() {
     _categoryFilter = GalleryObjectCategory.all;
-    _searchQuery = '';
-    _favoritesOnly = false;
-    _filterDateFrom = null;
-    _filterDateTo = null;
     _filterLocation = null;
     _invalidatePipelineCache();
     notifyListeners();
@@ -716,24 +712,6 @@ class GalleryViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool _isBeforeDate(DateTime capturedAt, DateTime filterDate) {
-    final from = DateTime(filterDate.year, filterDate.month, filterDate.day);
-    return capturedAt.isBefore(from);
-  }
-
-  bool _isAfterDate(DateTime capturedAt, DateTime filterDate) {
-    final to = DateTime(
-      filterDate.year,
-      filterDate.month,
-      filterDate.day,
-      23,
-      59,
-      59,
-      999,
-    );
-    return capturedAt.isAfter(to);
-  }
-
   String? _locationLabel(ShootingRecord record) {
     final exifName = record.exif?.locationName?.trim();
     if (exifName != null && exifName.isNotEmpty) return exifName;
@@ -741,6 +719,8 @@ class GalleryViewModel extends ChangeNotifier {
     final location = record.location?.trim();
     if (location != null && location.isNotEmpty) return location;
 
-    return null;
+    // Address-only registrations no longer copy the address into the name.
+    final address = record.exif?.address?.trim();
+    return address == null || address.isEmpty ? null : address;
   }
 }

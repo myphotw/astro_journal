@@ -99,6 +99,7 @@ class RegistrationSession {
 
   // —— 위치 (Step 3) ——
   String? locationName;
+  String? address;
   double? lat;
   double? lng;
 
@@ -121,11 +122,7 @@ class RegistrationSession {
       equipment = exif.equipment.trim().isEmpty ? null : exif.equipment.trim();
     }
     equipmentId ??= exif.equipmentId;
-    if (locationName == null || locationName!.trim().isEmpty) {
-      locationName = exif.locationName?.trim();
-    }
-    lat ??= exif.lat;
-    lng ??= exif.lng;
+    // The capture location is entered separately; never seed it from EXIF.
     stackNum ??= exif.stackNum;
     if (singleExpSecDigits == null || singleExpSecDigits!.isEmpty) {
       singleExpSecDigits = _digitsOnly(exif.singleExpSec ?? '');
@@ -209,6 +206,7 @@ class RegistrationSession {
         totalExpMinutesDigits ?? '',
       ),
       locationName: _v(locationName),
+      address: _v(address),
       lat: lat,
       lng: lng,
       stackNum: stackNum,

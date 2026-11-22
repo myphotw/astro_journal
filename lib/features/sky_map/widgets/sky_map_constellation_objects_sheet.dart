@@ -222,7 +222,7 @@ class _ConstellationObjectsSheetBodyState
           ? null
           : SkyMapObjectSymbol(
               kind: symbolKind,
-              color: AppColors.messier,
+              color: symbolKind.paletteColor,
               size: 13,
             ),
       label: Text(label),

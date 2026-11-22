@@ -43,6 +43,7 @@ import '../../../services/observation_score_service.dart';
 
 import '../../../services/photo_registration_service.dart';
 import '../../../services/target_imaging_availability_service.dart';
+import '../../../services/target_photo_order_service.dart';
 
 class CatalogDetailViewModel extends ChangeNotifier {
   factory CatalogDetailViewModel(
@@ -68,6 +69,7 @@ class CatalogDetailViewModel extends ChangeNotifier {
     CatalogExposureGuidanceBuilder? exposureGuidanceBuilder,
     List<CatalogObject>? navigationObjects,
     CatalogCaptureProjectionService? captureProjection,
+    TargetPhotoOrderService? photoOrder,
     ObservationSiteRepository? observationSiteRepository,
     TargetImagingAvailabilityService? availabilityService,
     ObservationConditionService? observationConditionService,
@@ -83,6 +85,7 @@ class CatalogDetailViewModel extends ChangeNotifier {
     exposurePolicy,
     exposureGuidanceBuilder ?? const CatalogExposureGuidanceBuilder(),
     captureProjection,
+    photoOrder,
     observationSiteRepository,
     availabilityService,
     observationConditionService,
@@ -102,6 +105,7 @@ class CatalogDetailViewModel extends ChangeNotifier {
     this._exposurePolicy,
     this._exposureGuidanceBuilder,
     this._captureProjection,
+    this._photoOrder,
     this._observationSiteRepository,
     this._availabilityService,
     this._observationConditionService,
@@ -211,7 +215,27 @@ class CatalogDetailViewModel extends ChangeNotifier {
     await load();
   }
 
-  List<ShootingRecord> get records => _records;
+  final TargetPhotoOrderService? _photoOrder;
+
+  List<ShootingRecord> get records =>
+      _photoOrder?.apply(object.id, _records) ?? _records;
+  bool get canReorderPhotos => _photoOrder != null;
+
+  Future<void> savePhotoOrder(List<ShootingRecord> orderedPhotos) async {
+    final photoOrder = _photoOrder;
+    if (photoOrder == null) return;
+    final currentIds = _records
+        .where(TargetPhotoOrderService.hasPhoto)
+        .map((record) => record.id)
+        .toSet();
+    final orderedIds = orderedPhotos.map((record) => record.id).toSet();
+    if (!setEquals(currentIds, orderedIds) ||
+        orderedIds.length != orderedPhotos.length) {
+      throw StateError('The photo list has changed.');
+    }
+    await photoOrder.save(object.id, orderedPhotos);
+    notifyListeners();
+  }
 
   bool get isCaptured => _capturedState ?? object.captured;
 
@@ -325,6 +349,11 @@ class CatalogDetailViewModel extends ChangeNotifier {
 
       fetched.sort((a, b) => b.capturedAt.compareTo(a.capturedAt));
 
+      try {
+        await _photoOrder?.load();
+      } catch (_) {
+        // Keep the default order when local preferences cannot load.
+      }
       _records = fetched;
 
       final projection = await _tryReconcileCapture();

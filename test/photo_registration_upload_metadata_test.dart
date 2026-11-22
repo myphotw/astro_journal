@@ -11,13 +11,67 @@ import 'package:astro_journal/data/repositories/shooting_record_repository.dart'
 import 'package:astro_journal/data/repositories/sync_outbox_repository.dart';
 import 'package:astro_journal/services/api_key_service.dart';
 import 'package:astro_journal/services/exif_service.dart';
-import 'package:astro_journal/services/geocoding_service.dart';
 import 'package:astro_journal/services/catalog_capture_projection_service.dart';
 import 'package:astro_journal/services/photo_registration_service.dart';
 import 'package:astro_journal/services/photo_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'only saves the explicitly confirmed site even with different EXIF GPS',
+    () async {
+      final outbox = _CapturingOutbox();
+      final service = PhotoRegistrationService(
+        photoService: _FakePhotoService(),
+        apiKeyService: ApiKeyService(),
+        exifService: ExifService(),
+        shootingRecordRepository: _MemoryRecords(),
+        catalogRepository: _MemoryCatalog(),
+        syncOutboxRepository: outbox,
+      );
+      final payload = _payload(exifDate: '');
+      final record = await service.registerPhotoRecord(
+        payload: payload.copyWith(
+          exifInfo: payload.exifInfo.copyWith(
+            lat: 37.000000123,
+            lng: 127.000000123,
+          ),
+        ),
+        confirmed: const ConfirmedMetadata(
+          locationName: '구례 관측지',
+          address: '전라남도 구례군 산동면',
+          lat: 35.123456789,
+          lng: 127.234567891,
+        ),
+        celestialObjectId: 'M42',
+      );
+      expect(record.exif?.lat, 35.123456789);
+      expect(record.exif?.lng, 127.234567891);
+      expect(record.exif?.address, '전라남도 구례군 산동면');
+      expect(outbox.created?.payload['address'], record.exif?.address);
+      expect(outbox.created?.payload['location_name'], '구례 관측지');
+      final undecided = payload.copyWith(
+        exifInfo: payload.exifInfo.copyWith(
+          lat: 37.1,
+          lng: 128.2,
+          locationName: 'EXIF 이름',
+          address: 'EXIF 주소',
+        ),
+      );
+      final withoutSite = await service.registerPhotoRecord(
+        payload: undecided,
+        confirmed: ConfirmedMetadata.fromExif(undecided.exifInfo),
+        celestialObjectId: 'M42',
+      );
+      expect(withoutSite.exif?.lat, isNull);
+      expect(withoutSite.exif?.lng, isNull);
+      expect(withoutSite.exif?.address, isNull);
+      expect(withoutSite.location, isNull);
+      expect(undecided.exifInfo.lat, 37.1);
+      expect(undecided.exifInfo.address, 'EXIF 주소');
+    },
+  );
+
   test(
     'registration persists final upload target and corrected date',
     () async {
@@ -26,7 +80,6 @@ void main() {
       final catalog = _MemoryCatalog();
       final service = PhotoRegistrationService(
         photoService: _FakePhotoService(),
-        geocodingService: GeocodingService(),
         apiKeyService: ApiKeyService(),
         exifService: ExifService(),
         shootingRecordRepository: records,
@@ -74,7 +127,6 @@ void main() {
       final outbox = _CapturingOutbox();
       final service = PhotoRegistrationService(
         photoService: _FakePhotoService(),
-        geocodingService: GeocodingService(),
         apiKeyService: ApiKeyService(),
         exifService: ExifService(),
         shootingRecordRepository: _MemoryRecords(),
@@ -110,46 +162,47 @@ void main() {
     },
   );
 
-  test('explicit equipment UUID and integer integration reach CREATE outbox', () async {
-    final outbox = _CapturingOutbox();
-    final records = _MemoryRecords();
-    final service = PhotoRegistrationService(
-      photoService: _FakePhotoService(),
-      geocodingService: GeocodingService(),
-      apiKeyService: ApiKeyService(),
-      exifService: ExifService(),
-      shootingRecordRepository: records,
-      catalogRepository: _MemoryCatalog(),
-      syncOutboxRepository: outbox,
-    );
+  test(
+    'explicit equipment UUID and integer integration reach CREATE outbox',
+    () async {
+      final outbox = _CapturingOutbox();
+      final records = _MemoryRecords();
+      final service = PhotoRegistrationService(
+        photoService: _FakePhotoService(),
+        apiKeyService: ApiKeyService(),
+        exifService: ExifService(),
+        shootingRecordRepository: records,
+        catalogRepository: _MemoryCatalog(),
+        syncOutboxRepository: outbox,
+      );
 
-    await service.registerPhotoRecord(
-      payload: _payload(exifDate: ''),
-      confirmed: const ConfirmedMetadata(
-        equipment: 'Canonical Draco',
-        equipmentId: '11111111-1111-4111-8111-111111111111',
-        totalExpSec: '1분30초',
-        integrationSeconds: 90,
-        address: 'Seoul Observatory',
-      ),
-      celestialObjectId: 'M42',
-    );
+      await service.registerPhotoRecord(
+        payload: _payload(exifDate: ''),
+        confirmed: const ConfirmedMetadata(
+          equipment: 'Canonical Draco',
+          equipmentId: '11111111-1111-4111-8111-111111111111',
+          totalExpSec: '1분30초',
+          integrationSeconds: 90,
+          address: 'Seoul Observatory',
+        ),
+        celestialObjectId: 'M42',
+      );
 
-    expect(
-      outbox.created?.payload['equipment_ref_id'],
-      '11111111-1111-4111-8111-111111111111',
-    );
-    expect(outbox.created?.payload['integration_seconds'], 90);
-    expect(outbox.created?.payload['address'], 'Seoul Observatory');
-    expect(records.records.single.equipmentId, isNotNull);
-    expect(records.records.single.exif?.equipment, 'Canonical Draco');
-  });
+      expect(
+        outbox.created?.payload['equipment_ref_id'],
+        '11111111-1111-4111-8111-111111111111',
+      );
+      expect(outbox.created?.payload['integration_seconds'], 90);
+      expect(outbox.created?.payload['address'], 'Seoul Observatory');
+      expect(records.records.single.equipmentId, isNotNull);
+      expect(records.records.single.exif?.equipment, 'Canonical Draco');
+    },
+  );
 
   test('legacy equipment name is never auto-mapped to a UUID', () async {
     final outbox = _CapturingOutbox();
     final service = PhotoRegistrationService(
       photoService: _FakePhotoService(),
-      geocodingService: GeocodingService(),
       apiKeyService: ApiKeyService(),
       exifService: ExifService(),
       shootingRecordRepository: _MemoryRecords(),
@@ -190,7 +243,6 @@ void main() {
       );
       final service = PhotoRegistrationService(
         photoService: _FakePhotoService(),
-        geocodingService: GeocodingService(),
         apiKeyService: ApiKeyService(),
         exifService: ExifService(),
         shootingRecordRepository: records,

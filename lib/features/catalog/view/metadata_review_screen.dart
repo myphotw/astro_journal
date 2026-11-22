@@ -1,16 +1,13 @@
-import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../data/models/equipment.dart';
 import '../../../data/models/exif_info.dart';
 import '../../../data/repositories/equipment_repository.dart';
-import '../../../services/geocoding_service.dart';
+import '../../../shared/widgets/photo_capture_location_text.dart';
 import '../../../services/metadata_field_trace.dart';
 import '../../../services/metadata_format.dart';
 import '../../../services/photo_registration_service.dart';
@@ -41,6 +38,7 @@ class _MetadataReviewScreenState extends State<MetadataReviewScreen> {
   late final TextEditingController _targetNameCtrl;
   late final TextEditingController _memoCtrl;
   late final TextEditingController _locationNameCtrl;
+  late final TextEditingController _addressCtrl;
   late final TextEditingController _latCtrl;
   late final TextEditingController _lngCtrl;
   late final TextEditingController _stackNumCtrl;
@@ -56,10 +54,6 @@ class _MetadataReviewScreenState extends State<MetadataReviewScreen> {
   String? _selectedEquipmentName;
   String? _selectedEquipmentId;
 
-  final ValueNotifier<String?> _geocodedLocation = ValueNotifier<String?>(null);
-  final ValueNotifier<bool> _isGeocoding = ValueNotifier<bool>(false);
-  /// 첫 프레임 이후 지도를 붙여 PlatformView 전환 버벅임을 줄인다.
-  final ValueNotifier<bool> _showMap = ValueNotifier<bool>(false);
 
   @override
   void initState() {
@@ -70,13 +64,6 @@ class _MetadataReviewScreenState extends State<MetadataReviewScreen> {
     }
     _initControllers();
     _loadEquipment();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _fetchLocationName();
-      Future<void>.delayed(const Duration(milliseconds: 350), () {
-        if (mounted) _showMap.value = true;
-      });
-    });
   }
 
   void _initControllers() {
@@ -91,15 +78,10 @@ class _MetadataReviewScreenState extends State<MetadataReviewScreen> {
     _selectedEquipmentName =
         exif.equipment.trim().isEmpty ? null : exif.equipment.trim();
     _selectedEquipmentId = exif.equipmentId;
-    _locationNameCtrl = TextEditingController(
-      text: exif.locationName?.trim() ?? '',
-    );
-    _latCtrl = TextEditingController(
-      text: exif.lat != null ? exif.lat!.toStringAsFixed(6) : '',
-    );
-    _lngCtrl = TextEditingController(
-      text: exif.lng != null ? exif.lng!.toStringAsFixed(6) : '',
-    );
+    _locationNameCtrl = TextEditingController();
+    _addressCtrl = TextEditingController();
+    _latCtrl = TextEditingController();
+    _lngCtrl = TextEditingController();
     _stackNumCtrl = TextEditingController(
       text: exif.stackNum != null ? '${exif.stackNum}' : '',
     );
@@ -142,36 +124,12 @@ class _MetadataReviewScreenState extends State<MetadataReviewScreen> {
     return _digitsOnly(cleaned);
   }
 
-  Future<void> _fetchLocationName() async {
-    final lat = widget.exifInfo.lat;
-    final lng = widget.exifInfo.lng;
-    if (lat == null || lng == null) return;
-
-    _isGeocoding.value = true;
-
-    try {
-      final geocodingService = context.read<GeocodingService>();
-      final result = await geocodingService.getLocationInfo(lat, lng);
-      if (!mounted) return;
-      if (result != null) {
-        _geocodedLocation.value = result.locationName;
-        if (_locationNameCtrl.text.trim().isEmpty) {
-          _locationNameCtrl.text = result.locationName;
-        }
-      }
-    } finally {
-      if (mounted) _isGeocoding.value = false;
-    }
-  }
-
   @override
   void dispose() {
-    _geocodedLocation.dispose();
-    _isGeocoding.dispose();
-    _showMap.dispose();
     _targetNameCtrl.dispose();
     _memoCtrl.dispose();
     _locationNameCtrl.dispose();
+    _addressCtrl.dispose();
     _latCtrl.dispose();
     _lngCtrl.dispose();
     _stackNumCtrl.dispose();
@@ -223,6 +181,7 @@ class _MetadataReviewScreenState extends State<MetadataReviewScreen> {
           _totalExpSecCtrl.text,
         ),
         locationName: _v(_locationNameCtrl.text),
+        address: _v(_addressCtrl.text),
         lat: lat,
         lng: lng,
         stackNum: stackNum,
@@ -266,19 +225,6 @@ class _MetadataReviewScreenState extends State<MetadataReviewScreen> {
       ),
     );
     return result ?? false;
-  }
-
-  Future<void> _openGoogleMaps() async {
-    final lat = double.tryParse(_latCtrl.text.trim());
-    final lng = double.tryParse(_lngCtrl.text.trim());
-    if (lat == null || lng == null) return;
-
-    final uri = Uri.parse(
-      'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
-    );
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
   }
 
   Future<void> _openFullPhoto() async {
@@ -416,69 +362,11 @@ class _MetadataReviewScreenState extends State<MetadataReviewScreen> {
             onChanged: (value) => setState(() => _capturedAt = value),
           ),
           _buildEquipmentDropdown(),
-          ValueListenableBuilder<bool>(
-            valueListenable: _isGeocoding,
-            builder: (context, geocoding, _) {
-              return _buildTextField(
-                _locationNameCtrl,
-                '위치명',
-                geocoding ? '위치 조회 중...' : '예: 광명시',
-              );
-            },
-          ),
-          ValueListenableBuilder<String?>(
-            valueListenable: _geocodedLocation,
-            builder: (context, recommended, _) {
-              if (recommended == null) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  '추천 위치: $recommended',
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12,
-                  ),
-                ),
-              );
-            },
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: _buildTextField(
-                  _latCtrl,
-                  '위도',
-                  '37.493301',
-                  keyboard: const TextInputType.numberWithOptions(
-                    decimal: true,
-                    signed: true,
-                  ),
-                  suffixText: '°',
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _buildTextField(
-                  _lngCtrl,
-                  '경도',
-                  '126.872002',
-                  keyboard: const TextInputType.numberWithOptions(
-                    decimal: true,
-                    signed: true,
-                  ),
-                  suffixText: '°',
-                ),
-              ),
-            ],
-          ),
-          // 지도는 별도 State — 입력 setState와 분리해 PlatformView 재생성을 막음
-          RepaintBoundary(
-            child: _StableGpsMapSection(
-              latController: _latCtrl,
-              lngController: _lngCtrl,
-              showMapListenable: _showMap,
-              onOpenMaps: _openGoogleMaps,
-            ),
+          PhotoCaptureLocationFields(
+            latitude: _latCtrl,
+            longitude: _lngCtrl,
+            address: _addressCtrl,
+            locationName: _locationNameCtrl,
           ),
           const SizedBox(height: 12),
           _buildTextField(
@@ -736,160 +624,6 @@ class FullPhotoViewerPage extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// 위도/경도 입력과 지도 렌더를 부모 setState에서 분리한다.
-class _StableGpsMapSection extends StatefulWidget {
-  const _StableGpsMapSection({
-    required this.latController,
-    required this.lngController,
-    required this.showMapListenable,
-    required this.onOpenMaps,
-  });
-
-  final TextEditingController latController;
-  final TextEditingController lngController;
-  final ValueListenable<bool> showMapListenable;
-  final VoidCallback onOpenMaps;
-
-  @override
-  State<_StableGpsMapSection> createState() => _StableGpsMapSectionState();
-}
-
-class _StableGpsMapSectionState extends State<_StableGpsMapSection>
-    with AutomaticKeepAliveClientMixin {
-  GoogleMapController? _mapController;
-  Timer? _debounce;
-  double? _lat;
-  double? _lng;
-  Marker? _marker;
-
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.latController.addListener(_scheduleParse);
-    widget.lngController.addListener(_scheduleParse);
-    _parseImmediate();
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    widget.latController.removeListener(_scheduleParse);
-    widget.lngController.removeListener(_scheduleParse);
-    _mapController = null;
-    super.dispose();
-  }
-
-  void _scheduleParse() {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 400), _parseImmediate);
-  }
-
-  void _parseImmediate() {
-    final lat = double.tryParse(widget.latController.text.trim());
-    final lng = double.tryParse(widget.lngController.text.trim());
-    final valid = lat != null && lng != null;
-    if (!valid) {
-      if (_lat != null || _lng != null) {
-        setState(() {
-          _lat = null;
-          _lng = null;
-          _marker = null;
-        });
-      }
-      return;
-    }
-    if (_lat == lat && _lng == lng) return;
-    final pos = LatLng(lat, lng);
-    setState(() {
-      _lat = lat;
-      _lng = lng;
-      _marker = Marker(
-        markerId: const MarkerId('capture_location'),
-        position: pos,
-      );
-    });
-    _mapController?.animateCamera(CameraUpdate.newLatLng(pos));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return ValueListenableBuilder<bool>(
-      valueListenable: widget.showMapListenable,
-      builder: (context, showMap, _) {
-        if (_lat == null || _lng == null) {
-          return const SizedBox.shrink();
-        }
-        if (!showMap) {
-          return Container(
-            height: 180,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Text(
-              '지도 불러오는 중…',
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-          );
-        }
-
-        final position = LatLng(_lat!, _lng!);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '촬영 위치',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              '지도를 탭하면 Google Maps 앱이 실행됩니다.',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
-            ),
-            const SizedBox(height: 8),
-            GestureDetector(
-              onTap: widget.onOpenMaps,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  height: 180,
-                  child: GoogleMap(
-                    // 부모 리빌드와 무관하게 맵 인스턴스 유지
-                    key: const ValueKey('metadata_review_gps_map'),
-                    initialCameraPosition: CameraPosition(
-                      target: position,
-                      zoom: 12,
-                    ),
-                    markers: {
-                      ?_marker,
-                    },
-                    onMapCreated: (controller) => _mapController = controller,
-                    zoomControlsEnabled: false,
-                    scrollGesturesEnabled: false,
-                    rotateGesturesEnabled: false,
-                    tiltGesturesEnabled: false,
-                    zoomGesturesEnabled: false,
-                    myLocationButtonEnabled: false,
-                    liteModeEnabled: true,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
     );
   }
 }

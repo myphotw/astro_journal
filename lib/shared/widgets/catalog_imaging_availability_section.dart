@@ -105,207 +105,242 @@ class _AvailabilityDetails extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final today = _DayAvailabilitySection(
-      key: const Key('availability-today-card'),
+    final today = _AvailabilityDay(
       dayLabel: '오늘',
+      keyPrefix: 'availability-today',
       availability: availability,
       observableSeasonLabel: availability.observableSeasonLabel,
       optimalSeasonLabel: availability.optimalSeasonLabel,
     );
-    final tomorrow = availability.tomorrow == null
+    final tomorrowData = availability.tomorrow;
+    final tomorrow = tomorrowData == null
         ? null
-        : _DayAvailabilitySection(
-            key: const Key('availability-tomorrow-card'),
+        : _AvailabilityDay(
             dayLabel: '내일',
-            availability: availability.tomorrow!,
+            keyPrefix: 'availability-tomorrow',
+            availability: tomorrowData,
             observableSeasonLabel: availability.observableSeasonLabel,
             optimalSeasonLabel: availability.optimalSeasonLabel,
           );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 600 && tomorrow != null;
-        final dayContent = wide
-            ? Row(
-                key: const Key('catalog-availability-days-row'),
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: today),
-                  const SizedBox(width: 24),
-                  Expanded(child: tomorrow),
-                ],
-              )
-            : Column(
-                key: const Key('catalog-availability-days-column'),
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  today,
-                  if (tomorrow != null) ...[
-                    const Divider(height: 20, color: AppColors.textSecondary),
-                    tomorrow,
+        final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+        if (tomorrow == null || constraints.maxWidth < 600 * scale) {
+          return Column(
+            key: const Key('catalog-availability-days-column'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              today.asColumn(),
+              if (tomorrow != null) ...[
+                const Divider(height: 20, color: AppColors.textSecondary),
+                tomorrow.asColumn(),
+              ],
+            ],
+          );
+        }
+        final todayRows = today.rows;
+        final tomorrowRows = tomorrow.rows;
+        return Table(
+          key: const Key('catalog-availability-days-row'),
+          columnWidths: const {
+            0: FlexColumnWidth(),
+            1: FixedColumnWidth(24),
+            2: FlexColumnWidth(),
+          },
+          defaultVerticalAlignment: TableCellVerticalAlignment.top,
+          children: [
+            TableRow(
+              children: [
+                KeyedSubtree(key: today.cardKey, child: today.title),
+                const SizedBox.shrink(),
+                KeyedSubtree(key: tomorrow.cardKey, child: tomorrow.title),
+              ],
+            ),
+            for (final field in _AvailabilityDay.fieldOrder)
+              if (todayRows.containsKey(field) ||
+                  tomorrowRows.containsKey(field))
+                TableRow(
+                  children: [
+                    todayRows[field] ?? const SizedBox.shrink(),
+                    const SizedBox.shrink(),
+                    tomorrowRows[field] ?? const SizedBox.shrink(),
                   ],
-                ],
-              );
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [dayContent],
+                ),
+          ],
         );
       },
     );
   }
 }
 
-class _DayAvailabilitySection extends StatelessWidget {
-  const _DayAvailabilitySection({
-    super.key,
+class _AvailabilityDay {
+  const _AvailabilityDay({
     required this.dayLabel,
+    required this.keyPrefix,
     required this.availability,
     this.observableSeasonLabel,
     this.optimalSeasonLabel,
   });
 
   final String dayLabel;
+  final String keyPrefix;
   final TargetImagingAvailability availability;
   final String? observableSeasonLabel;
   final String? optimalSeasonLabel;
 
-  @override
-  Widget build(BuildContext context) {
+  static const fieldOrder = [
+    'status',
+    'usable',
+    'minimum',
+    'recommended',
+    'framing',
+    'equipment',
+    'weather',
+    'window',
+    'optimal',
+    'reason',
+    'season',
+    'optimal-season',
+  ];
+
+  Key get cardKey => ValueKey('$keyPrefix-card');
+
+  Widget get title {
     final date = availability.referenceDate;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Text(
+        '$dayLabel ${date.month}/${date.day}',
+        style: const TextStyle(
+          color: AppColors.textPrimary,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+
+  Widget asColumn() => Column(
+    key: cardKey,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [title, ...rows.values],
+  );
+
+  Map<String, Widget> get rows {
     final window = availability.window;
     final statusReason = availability.statusReason;
-    final keyPrefix = dayLabel == '오늘'
-        ? 'availability-today'
-        : 'availability-tomorrow';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          height: 24,
-          child: Row(
-            children: [
-              Text(
-                '$dayLabel ${date.month}/${date.day}',
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontWeight: FontWeight.w700,
-                ),
+    return {
+      'status': _ValueRow(
+        key: ValueKey('$keyPrefix-status'),
+        label: '$dayLabel 촬영',
+        value: availability.tonightStatusLabel,
+        color: switch (availability.effectiveState) {
+          TargetImagingAvailabilityState.sufficientWindow =>
+            availability.isDifficultTonight
+                ? Colors.orangeAccent
+                : Colors.lightGreenAccent,
+          TargetImagingAvailabilityState.multiNightAccumulation =>
+            AppColors.messier,
+          TargetImagingAvailabilityState.shortWindow => Colors.orangeAccent,
+          TargetImagingAvailabilityState.noObservableWindow =>
+            AppColors.textSecondary,
+        },
+      ),
+      if (availability.usableMinutes != null)
+        'usable': _ValueRow(
+          key: ValueKey('$keyPrefix-usable-duration'),
+          label: '권장 촬영 구간',
+          value: _usableWindowLabel(),
+        ),
+      if (availability.minimumMinutes != null)
+        'minimum': _ValueRow(
+          key: ValueKey('$keyPrefix-minimum-duration'),
+          label: '일반 최소 기준',
+          value: '${availability.minimumMinutes}분',
+          valueWeight: FontWeight.w500,
+        ),
+      if (availability.recommendedMinutes != null)
+        'recommended': _ValueRow(
+          key: ValueKey('$keyPrefix-recommended-duration'),
+          label: '권장 촬영시간',
+          value: '${availability.recommendedMinutes}분',
+          valueWeight: FontWeight.w500,
+        ),
+      if (availability.hasFramingReference)
+        'framing': _ValueRow(
+          key: ValueKey('$keyPrefix-framing-status'),
+          label: '기준 구도',
+          value: availability.framingMatched
+              ? '동일구도 ${availability.sameFramingMinutes ?? availability.usableMinutes ?? 0}분 누적 가능'
+              : '오늘 동일구도 재현 구간 없음',
+          color: availability.framingMatched
+              ? AppColors.messier
+              : AppColors.textSecondary,
+        ),
+      if (availability.recommendation?.imagingAssessment?.isExtremelyTiny ??
+          false)
+        'equipment': const _ValueRow(
+          label: '장비',
+          value: '선택 장비에서 대상이 매우 작게 표현됨',
+          color: Colors.orangeAccent,
+          valueWeight: FontWeight.w500,
+        ),
+      if (availability.displayWeatherAdvisory != null)
+        'weather': _ValueRow(
+          key: ValueKey('$keyPrefix-weather-advisory'),
+          label: '기상 참고',
+          value: availability.displayWeatherAdvisory!,
+          color: AppColors.textSecondary,
+          valueWeight: FontWeight.w500,
+        ),
+      'window': _ValueRow(
+        key: ValueKey('$keyPrefix-shooting-window'),
+        label: '관측 가능 시간\n(고도·시야 기준)',
+        alignFirstBaseline: true,
+        value: window == null
+            ? '-'
+            : _timeRange(
+                window.recommendStartTime,
+                window.observationEndTime,
+                referenceDate: availability.referenceDate,
               ),
-            ],
-          ),
+        color: window == null ? AppColors.textSecondary : AppColors.messier,
+      ),
+      'optimal': _ValueRow(
+        key: ValueKey('$keyPrefix-optimal-window'),
+        label: '최적 촬영 구간',
+        value: window == null
+            ? '-'
+            : _timeRange(
+                window.optimalStartTime,
+                window.optimalEndTime,
+                referenceDate: availability.referenceDate,
+              ),
+        color: window == null ? AppColors.textSecondary : AppColors.messier,
+      ),
+      if (statusReason != null)
+        'reason': _ValueRow(
+          key: ValueKey('$keyPrefix-reason'),
+          label: '사유',
+          value: statusReason,
         ),
-        _ValueRow(
-          key: ValueKey('$keyPrefix-status'),
-          label: '$dayLabel 촬영',
-          value: availability.tonightStatusLabel,
-          color: switch (availability.effectiveState) {
-            TargetImagingAvailabilityState.sufficientWindow =>
-              availability.isDifficultTonight
-                  ? Colors.orangeAccent
-                  : Colors.lightGreenAccent,
-            TargetImagingAvailabilityState.multiNightAccumulation =>
-              AppColors.messier,
-            TargetImagingAvailabilityState.shortWindow => Colors.orangeAccent,
-            TargetImagingAvailabilityState.noObservableWindow =>
-              AppColors.textSecondary,
-          },
+      if (observableSeasonLabel != null)
+        'season': _ValueRow(
+          key: ValueKey(
+            dayLabel == '오늘'
+                ? 'availability-today-season'
+                : 'availability-tomorrow-season',
+          ),
+          label: '촬영 가능 시즌',
+          value: observableSeasonLabel!,
+          valueWeight: FontWeight.w500,
         ),
-        if (availability.usableMinutes != null)
-          _ValueRow(
-            key: ValueKey('$keyPrefix-usable-duration'),
-            label: '권장 촬영 구간',
-            value: _usableWindowLabel(),
-          ),
-        if (availability.minimumMinutes != null)
-          _ValueRow(
-            key: ValueKey('$keyPrefix-minimum-duration'),
-            label: '일반 최소 기준',
-            value: '${availability.minimumMinutes}분',
-            valueWeight: FontWeight.w500,
-          ),
-        if (availability.recommendedMinutes != null)
-          _ValueRow(
-            key: ValueKey('$keyPrefix-recommended-duration'),
-            label: '권장 촬영시간',
-            value: '${availability.recommendedMinutes}분',
-            valueWeight: FontWeight.w500,
-          ),
-        if (availability.hasFramingReference)
-          _ValueRow(
-            key: ValueKey('$keyPrefix-framing-status'),
-            label: '기준 구도',
-            value: availability.framingMatched
-                ? '동일구도 ${availability.sameFramingMinutes ?? availability.usableMinutes ?? 0}분 누적 가능'
-                : '오늘 동일구도 재현 구간 없음',
-            color: availability.framingMatched
-                ? AppColors.messier
-                : AppColors.textSecondary,
-          ),
-        if (availability.recommendation?.imagingAssessment?.isExtremelyTiny ??
-            false)
-          const _ValueRow(
-            label: '장비',
-            value: '선택 장비에서 대상이 매우 작게 표현됨',
-            color: Colors.orangeAccent,
-            valueWeight: FontWeight.w500,
-          ),
-        if (availability.displayWeatherAdvisory != null)
-          _ValueRow(
-            key: ValueKey('$keyPrefix-weather-advisory'),
-            label: '기상 참고',
-            value: availability.displayWeatherAdvisory!,
-            color: AppColors.textSecondary,
-            valueWeight: FontWeight.w500,
-          ),
-        _ValueRow(
-          key: ValueKey('$keyPrefix-shooting-window'),
-          label: '관측 가능 시간 (고도·시야 기준)',
-          value: window == null
-              ? '-'
-              : _timeRange(
-                  window.recommendStartTime,
-                  window.observationEndTime,
-                  referenceDate: availability.referenceDate,
-                ),
-          color: window == null ? AppColors.textSecondary : AppColors.messier,
+      if (optimalSeasonLabel != null)
+        'optimal-season': _ValueRow(
+          label: '최적 촬영 시즌',
+          value: optimalSeasonLabel!,
+          valueWeight: FontWeight.w500,
         ),
-        _ValueRow(
-          key: ValueKey('$keyPrefix-optimal-window'),
-          label: '최적 촬영 구간',
-          value: window == null
-              ? '-'
-              : _timeRange(
-                  window.optimalStartTime,
-                  window.optimalEndTime,
-                  referenceDate: availability.referenceDate,
-                ),
-          color: window == null ? AppColors.textSecondary : AppColors.messier,
-        ),
-        Visibility(
-          visible: statusReason != null,
-          maintainState: true,
-          maintainAnimation: true,
-          maintainSize: true,
-          child: _ValueRow(label: '사유', value: statusReason ?? '', maxLines: 1),
-        ),
-        if (observableSeasonLabel != null)
-          _ValueRow(
-            key: ValueKey(
-              dayLabel == '오늘'
-                  ? 'availability-today-season'
-                  : 'availability-tomorrow-season',
-            ),
-            label: '촬영 가능 시즌',
-            value: observableSeasonLabel!,
-            valueWeight: FontWeight.w500,
-          ),
-        if (optimalSeasonLabel != null)
-          _ValueRow(
-            label: '최적 촬영 시즌',
-            value: optimalSeasonLabel!,
-            valueWeight: FontWeight.w500,
-          ),
-      ],
-    );
+    };
   }
 
   String _timeRange(
@@ -377,40 +412,50 @@ class _ValueRow extends StatelessWidget {
     required this.value,
     this.color,
     this.valueWeight = FontWeight.w600,
-    this.maxLines,
+    this.alignFirstBaseline = false,
   });
+
   final String label;
   final String value;
   final Color? color;
   final FontWeight valueWeight;
-  final int? maxLines;
+  final bool alignFirstBaseline;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 6),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 110,
-          child: Text(
-            label,
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
-          ),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            maxLines: maxLines,
-            overflow: maxLines == null ? null : TextOverflow.ellipsis,
-            style: TextStyle(
-              color: color ?? AppColors.textPrimary,
-              fontSize: 13,
-              fontWeight: valueWeight,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        crossAxisAlignment: alignFirstBaseline
+            ? CrossAxisAlignment.baseline
+            : CrossAxisAlignment.start,
+        textBaseline: alignFirstBaseline ? TextBaseline.alphabetic : null,
+        children: [
+          SizedBox(
+            width: (constraints.maxWidth * 0.4).clamp(0.0, 118.0),
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 13,
+                height: 1.3,
+              ),
             ),
           ),
-        ),
-      ],
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                color: color ?? AppColors.textPrimary,
+                fontSize: 13,
+                fontWeight: valueWeight,
+                height: 1.3,
+              ),
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }

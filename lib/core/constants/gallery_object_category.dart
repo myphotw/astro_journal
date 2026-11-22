@@ -9,7 +9,6 @@ enum GalleryObjectCategory {
   cluster('성단'),
   galaxy('은하'),
   milkyWay('은하수'),
-  nebulaAndCluster('성운+성단'),
   solar('태양계'),
   other('기타');
 
@@ -23,7 +22,6 @@ enum GalleryObjectCategory {
     cluster,
     galaxy,
     milkyWay,
-    nebulaAndCluster,
     solar,
     other,
   ];
@@ -63,8 +61,6 @@ class GalleryCategoryMapper {
         return isGalaxy(obj);
       case GalleryObjectCategory.milkyWay:
         return isMilkyWay(obj);
-      case GalleryObjectCategory.nebulaAndCluster:
-        return isNebula(obj) || isCluster(obj);
       case GalleryObjectCategory.solar:
         return isSolar(obj);
       case GalleryObjectCategory.other:

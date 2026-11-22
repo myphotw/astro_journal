@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -223,6 +225,7 @@ class EquipmentRecommendationSection extends StatelessWidget {
               _CaptureSettingsGrid(
                 equipmentId: item.equipment.id,
                 items: item.captureSettings,
+                alignFields: !isToday,
               ),
           ],
         ),
@@ -376,19 +379,42 @@ class _ImagingMetric extends StatelessWidget {
 }
 
 class _CaptureSettingsGrid extends StatelessWidget {
-  const _CaptureSettingsGrid({required this.equipmentId, required this.items});
+  const _CaptureSettingsGrid({
+    required this.equipmentId,
+    required this.items,
+    required this.alignFields,
+  });
 
   final String equipmentId;
   final List<CaptureModeRecommendation> items;
+  final bool alignFields;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         const spacing = 8.0;
-        final itemWidth = constraints.maxWidth >= 560 && items.length > 1
+        final scale = alignFields
+            ? MediaQuery.textScalerOf(context).scale(11) / 11
+            : 1.0;
+        final paired = constraints.maxWidth >= 560 * scale && items.length > 1;
+        final itemWidth = paired
             ? (constraints.maxWidth - spacing) / 2
             : constraints.maxWidth;
+        final labelWidth = alignFields
+            ? ((itemWidth - 18) * 0.36).clamp(0.0, 88.0)
+            : 88.0;
+        final panels = [
+          for (final item in items)
+            _CaptureModeCard(
+              key: ValueKey(
+                'equipment-capture-mode-$equipmentId-${item.modeId}',
+              ),
+              item: item,
+              labelWidth: labelWidth,
+              alignFields: alignFields,
+            ),
+        ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -406,16 +432,19 @@ class _CaptureSettingsGrid extends StatelessWidget {
               spacing: spacing,
               runSpacing: spacing,
               children: [
-                for (final item in items)
-                  SizedBox(
-                    width: itemWidth,
-                    child: _CaptureModeCard(
-                      key: ValueKey(
-                        'equipment-capture-mode-$equipmentId-${item.modeId}',
-                      ),
-                      item: item,
-                    ),
-                  ),
+                if (alignFields && paired)
+                  for (var i = 0; i < panels.length; i += 2)
+                    if (i + 1 < panels.length)
+                      _CaptureModePair(
+                        left: panels[i],
+                        right: panels[i + 1],
+                        spacing: spacing,
+                      )
+                    else
+                      SizedBox(width: itemWidth, child: panels[i])
+                else
+                  for (final panel in panels)
+                    SizedBox(width: itemWidth, child: panel),
               ],
             ),
           ],
@@ -425,14 +454,137 @@ class _CaptureSettingsGrid extends StatelessWidget {
   }
 }
 
-class _CaptureModeCard extends StatelessWidget {
-  const _CaptureModeCard({super.key, required this.item});
+BoxDecoration _modeDecoration() => BoxDecoration(
+  color: AppColors.background.withValues(alpha: 0.45),
+  border: Border.all(color: AppColors.textSecondary.withValues(alpha: 0.16)),
+  borderRadius: BorderRadius.circular(8),
+);
 
-  final CaptureModeRecommendation item;
+enum _CaptureField {
+  standard,
+  highlights,
+  faint,
+  environment,
+  gain,
+  filter,
+  combination,
+  caution,
+}
+
+typedef _CaptureSlot = ({_CaptureField field, int index});
+
+/// One table row per matching field, so wrapping either mode grows both cells.
+class _CaptureModePair extends StatelessWidget {
+  const _CaptureModePair({
+    required this.left,
+    required this.right,
+    required this.spacing,
+  });
+  final _CaptureModeCard left;
+  final _CaptureModeCard right;
+  final double spacing;
 
   @override
   Widget build(BuildContext context) {
-    final exposureRecommendations = item.exposureRecommendations.isNotEmpty
+    final leftRows = left.rows;
+    final rightRows = right.rows;
+    final fields = {...leftRows.keys, ...rightRows.keys}.toList()
+      ..sort(
+        (a, b) => a.field.index == b.field.index
+            ? a.index.compareTo(b.index)
+            : a.field.index.compareTo(b.field.index),
+      );
+    Widget padded(Widget? child) => child == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            child: child,
+          );
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: DecoratedBox(decoration: _modeDecoration())),
+              SizedBox(width: spacing),
+              Expanded(child: DecoratedBox(decoration: _modeDecoration())),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          child: Table(
+            columnWidths: {
+              0: const FlexColumnWidth(),
+              1: FixedColumnWidth(spacing),
+              2: const FlexColumnWidth(),
+            },
+            defaultVerticalAlignment: TableCellVerticalAlignment.top,
+            children: [
+              TableRow(
+                children: [
+                  KeyedSubtree(key: left.key, child: padded(left.header)),
+                  const SizedBox.shrink(),
+                  KeyedSubtree(key: right.key, child: padded(right.header)),
+                ],
+              ),
+              for (final field in fields)
+                TableRow(
+                  children: [
+                    padded(leftRows[field]),
+                    const SizedBox.shrink(),
+                    padded(rightRows[field]),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CaptureModeCard extends StatelessWidget {
+  const _CaptureModeCard({
+    super.key,
+    required this.item,
+    required this.labelWidth,
+    required this.alignFields,
+  });
+
+  final CaptureModeRecommendation item;
+  final double labelWidth;
+  final bool alignFields;
+
+  Widget get header => Padding(
+    padding: const EdgeInsets.only(bottom: 7),
+    child: Row(
+      children: [
+        Text(
+          item.label,
+          style: const TextStyle(
+            color: AppColors.messier,
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        if (item.usesSensorDerotation) ...[
+          const SizedBox(width: 6),
+          const Flexible(
+            child: Text(
+              '센서 회전 보정',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 10),
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
+
+  Map<_CaptureSlot, Widget> get rows {
+    final exposures = item.exposureRecommendations.isNotEmpty
         ? item.exposureRecommendations
         : [
             CaptureExposureRecommendation(
@@ -455,115 +607,136 @@ class _CaptureModeCard extends StatelessWidget {
         : item.supportedFilters.isNotEmpty
         ? '지원: ${item.supportedFilters.join(', ')}'
         : null;
+    final rows = <_CaptureSlot, Widget>{};
+    final occurrence = <_CaptureField, int>{};
+    for (final exposure in exposures) {
+      final field = switch (exposure.purpose) {
+        CaptureExposurePurpose.standard => _CaptureField.standard,
+        CaptureExposurePurpose.highlightProtection => _CaptureField.highlights,
+        CaptureExposurePurpose.faintStructure => _CaptureField.faint,
+      };
+      final index = occurrence.update(field, (n) => n + 1, ifAbsent: () => 0);
+      rows[(field: field, index: index)] = _CaptureSettingDetail(
+        labelWidth: labelWidth,
+        alignFields: alignFields,
+        label: exposure.purpose.label,
+        value: exposure.exposureSeconds == null
+            ? exposure.guidance ?? item.exposureSupportLabel
+            : '${_formatNumber(exposure.exposureSeconds!)}초',
+        confidence: exposure.confidence,
+        reason: exposure.reason,
+        inputs: exposure.inputs,
+      );
+    }
+    return {
+      ...rows,
+      for (final (index, advisory) in item.exposureAdvisories.indexed)
+        (field: _CaptureField.environment, index: index): _note('환경', advisory),
+      if (gain != null)
+        (field: _CaptureField.gain, index: 0): _CaptureSettingDetail(
+          labelWidth: labelWidth,
+          alignFields: alignFields,
+          label: 'Gain',
+          value: gain,
+          confidence: item.gainConfidence,
+          reason: item.gainReason,
+          inputs: item.gainInputs,
+        ),
+      if (filter != null)
+        (field: _CaptureField.filter, index: 0): _CaptureSettingDetail(
+          labelWidth: labelWidth,
+          alignFields: alignFields,
+          label: '필터',
+          value: filter,
+          confidence: item.filterConfidence,
+          reason: item.filterReason,
+          inputs: item.filterInputs,
+        ),
+      for (final (index, combination) in item.channelCombinations.indexed)
+        (field: _CaptureField.combination, index: index): _CaptureSettingDetail(
+          labelWidth: labelWidth,
+          alignFields: alignFields,
+          label: combination.name,
+          value: combination.guidance,
+          confidence: combination.confidence,
+          reason: combination.reason,
+          inputs: combination.inputs,
+        ),
+      for (final (index, caution) in item.cautions.indexed)
+        (field: _CaptureField.caution, index: index): _note(
+          '주의',
+          caution,
+          caution: true,
+        ),
+    };
+  }
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: AppColors.background.withValues(alpha: 0.45),
-        border: Border.all(
-          color: AppColors.textSecondary.withValues(alpha: 0.16),
-        ),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(9),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  item.label,
-                  style: const TextStyle(
-                    color: AppColors.messier,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                if (item.usesSensorDerotation) ...[
-                  const SizedBox(width: 6),
-                  const Flexible(
-                    child: Text(
-                      '센서 회전 보정',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 7),
-            for (final exposure in exposureRecommendations)
-              _CaptureSettingDetail(
-                label: exposure.purpose.label,
-                value: exposure.exposureSeconds == null
-                    ? exposure.guidance ?? item.exposureSupportLabel
-                    : '${_formatNumber(exposure.exposureSeconds!)}초',
-                confidence: exposure.confidence,
-                reason: exposure.reason,
-                inputs: exposure.inputs,
-              ),
-            for (final advisory in item.exposureAdvisories) ...[
-              Text(
-                '환경 · $advisory',
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 10,
-                  height: 1.3,
-                ),
-              ),
-              const SizedBox(height: 3),
-            ],
-            if (gain != null)
-              _CaptureSettingDetail(
-                label: 'Gain',
-                value: gain,
-                confidence: item.gainConfidence,
-                reason: item.gainReason,
-                inputs: item.gainInputs,
-              ),
-            if (filter != null)
-              _CaptureSettingDetail(
-                label: '필터',
-                value: filter,
-                confidence: item.filterConfidence,
-                reason: item.filterReason,
-                inputs: item.filterInputs,
-              ),
-            for (final combination in item.channelCombinations)
-              _CaptureSettingDetail(
-                label: combination.name,
-                value: combination.guidance,
-                confidence: combination.confidence,
-                reason: combination.reason,
-                inputs: combination.inputs,
-              ),
-            for (final caution in item.cautions) ...[
-              const SizedBox(height: 3),
-              Text(
-                '주의 · $caution',
-                style: const TextStyle(
-                  color: Colors.orangeAccent,
-                  fontSize: 10,
-                  height: 1.3,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+  Widget _note(String label, String value, {bool caution = false}) {
+    final style = TextStyle(
+      color: caution ? Colors.orangeAccent : AppColors.textSecondary,
+      fontSize: 10,
+      height: 1.3,
+    );
+    return Padding(
+      padding: alignFields
+          ? const EdgeInsets.only(bottom: 6)
+          : (caution
+                ? const EdgeInsets.only(top: 3)
+                : const EdgeInsets.only(bottom: 3)),
+      child: alignFields
+          ? _SettingColumns(
+              labelWidth: labelWidth,
+              label: Text('$label ·', style: style),
+              value: Text(value, style: style),
+            )
+          : Text('$label · $value', style: style),
     );
   }
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: _modeDecoration(),
+    child: Padding(
+      padding: const EdgeInsets.all(9),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [header, ...rows.values],
+      ),
+    ),
+  );
 
   String _formatNumber(double value) => value == value.roundToDouble()
       ? value.toStringAsFixed(0)
       : value.toStringAsFixed(1);
 }
 
+class _SettingColumns extends StatelessWidget {
+  const _SettingColumns({
+    required this.labelWidth,
+    required this.label,
+    required this.value,
+  });
+  final double labelWidth;
+  final Widget label;
+  final Widget value;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SizedBox(
+        width: labelWidth,
+        child: Padding(padding: const EdgeInsets.only(right: 6), child: label),
+      ),
+      Expanded(child: value),
+    ],
+  );
+}
+
 class _CaptureSettingDetail extends StatelessWidget {
   const _CaptureSettingDetail({
+    required this.labelWidth,
+    required this.alignFields,
     required this.label,
     required this.value,
     required this.confidence,
@@ -571,6 +744,8 @@ class _CaptureSettingDetail extends StatelessWidget {
     this.inputs = const [],
   });
 
+  final double labelWidth;
+  final bool alignFields;
   final String label;
   final String value;
   final CaptureRecommendationConfidence confidence;
@@ -579,49 +754,79 @@ class _CaptureSettingDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final labelText = Text(
+      label,
+      style: TextStyle(
+        color: AppColors.textSecondary,
+        fontSize: 10,
+        height: alignFields ? 1.3 : null,
+      ),
+    );
+    final valueText = Text(
+      value,
+      style: TextStyle(
+        color: AppColors.textPrimary,
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        height: alignFields ? 1.3 : null,
+      ),
+    );
+    final details = [
+      _CaptureConfidenceBadge(confidence: confidence),
+      if (reason != null) ...[
+        const SizedBox(height: 3),
+        Text(
+          reason!,
+          style: const TextStyle(
+            color: AppColors.textSecondary,
+            fontSize: 10,
+            height: 1.3,
+          ),
+        ),
+      ],
+      if (inputs.isNotEmpty) ...[
+        const SizedBox(height: 2),
+        Text(
+          '입력 · ${inputs.join(' · ')}',
+          style: TextStyle(
+            color: AppColors.textSecondary.withValues(alpha: 0.78),
+            fontSize: 9,
+            height: 1.25,
+          ),
+        ),
+      ],
+    ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _CaptureSettingLine(label: label, value: value),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(width: 88),
-              _CaptureConfidenceBadge(confidence: confidence),
-            ],
-          ),
-          if (reason != null) ...[
-            const SizedBox(height: 3),
-            Padding(
-              padding: const EdgeInsets.only(left: 88),
-              child: Text(
-                reason!,
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 10,
-                  height: 1.3,
-                ),
+      child: alignFields
+          ? _SettingColumns(
+              labelWidth: labelWidth,
+              label: labelText,
+              value: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [valueText, const SizedBox(height: 4), ...details],
               ),
-            ),
-          ],
-          if (inputs.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Padding(
-              padding: const EdgeInsets.only(left: 88),
-              child: Text(
-                '입력 · ${inputs.join(' · ')}',
-                style: TextStyle(
-                  color: AppColors.textSecondary.withValues(alpha: 0.78),
-                  fontSize: 9,
-                  height: 1.25,
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: labelWidth, child: labelText),
+                    Expanded(child: valueText),
+                  ],
                 ),
-              ),
+                const SizedBox(height: 4),
+                Padding(
+                  padding: EdgeInsets.only(left: labelWidth),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: details,
+                  ),
+                ),
+              ],
             ),
-          ],
-        ],
-      ),
     );
   }
 }
@@ -654,45 +859,6 @@ class _CaptureConfidenceBadge extends StatelessWidget {
             fontWeight: FontWeight.w700,
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _CaptureSettingLine extends StatelessWidget {
-  const _CaptureSettingLine({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 88,
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 10,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -733,10 +899,13 @@ class _VisualEyepieceTable extends StatelessWidget {
         const SizedBox(height: 6),
         LayoutBuilder(
           builder: (context, constraints) {
-            const labelWidth = 44.0;
-            final columnWidth = items.length <= 3
-                ? (constraints.maxWidth - labelWidth) / items.length
-                : 72.0;
+            final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+            final labelWidth = isToday ? 44.0 : math.max(52.0, 46 * textScale);
+            final available =
+                (constraints.maxWidth - labelWidth) / items.length;
+            final columnWidth = isToday
+                ? (items.length <= 3 ? available : 72.0)
+                : math.max(82.0 * textScale, available);
 
             return SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -744,7 +913,7 @@ class _VisualEyepieceTable extends StatelessWidget {
                 constraints: BoxConstraints(minWidth: constraints.maxWidth),
                 child: Table(
                   columnWidths: {
-                    0: const FixedColumnWidth(labelWidth),
+                    0: FixedColumnWidth(labelWidth),
                     for (var i = 0; i < items.length; i++)
                       i + 1: FixedColumnWidth(columnWidth),
                   },
@@ -754,18 +923,19 @@ class _VisualEyepieceTable extends StatelessWidget {
                     TableRow(
                       decoration: const BoxDecoration(color: _headerColor),
                       children: [
-                        const _TableLabelCell(''),
+                        _TableLabelCell('', aligned: !isToday),
                         for (final item in items)
                           _TableHeaderCell(
                             item.eyepieceFocalLabel,
                             highlight: item.score >= bestScore,
                             feasibleToday: !isToday || item.isFeasibleToday,
+                            aligned: !isToday,
                           ),
                       ],
                     ),
                     TableRow(
                       children: [
-                        const _TableLabelCell('화면'),
+                        _TableLabelCell('화면', aligned: !isToday),
                         for (final item in items)
                           _TableValueCell(
                             item.screenFillPercent > 0
@@ -773,12 +943,13 @@ class _VisualEyepieceTable extends StatelessWidget {
                                 : '-',
                             muted: !item.isRecommended,
                             feasibleToday: !isToday || item.isFeasibleToday,
+                            aligned: !isToday,
                           ),
                       ],
                     ),
                     TableRow(
                       children: [
-                        const _TableLabelCell('배율'),
+                        _TableLabelCell('배율', aligned: !isToday),
                         for (final item in items)
                           _TableValueCell(
                             item.magnification == null
@@ -786,18 +957,20 @@ class _VisualEyepieceTable extends StatelessWidget {
                                 : '약 ${item.magnification}배',
                             muted: !item.isRecommended,
                             feasibleToday: !isToday || item.isFeasibleToday,
+                            aligned: !isToday,
                           ),
                       ],
                     ),
                     TableRow(
                       children: [
-                        const _TableLabelCell('비고'),
+                        _TableLabelCell('비고', aligned: !isToday),
                         for (final item in items)
                           _TableValueCell(
                             _noteFor(item),
                             muted: !item.isRecommended,
                             feasibleToday: !isToday || item.isFeasibleToday,
                             small: true,
+                            aligned: !isToday,
                           ),
                       ],
                     ),
@@ -831,14 +1004,16 @@ class _VisualEyepieceTable extends StatelessWidget {
 }
 
 class _TableLabelCell extends StatelessWidget {
-  const _TableLabelCell(this.text);
+  const _TableLabelCell(this.text, {required this.aligned});
 
   final String text;
+  final bool aligned;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+    return _EyepieceCell(
+      aligned: aligned,
+      isLabel: true,
       child: Text(
         text,
         style: const TextStyle(
@@ -856,16 +1031,18 @@ class _TableHeaderCell extends StatelessWidget {
     this.text, {
     required this.highlight,
     required this.feasibleToday,
+    required this.aligned,
   });
 
   final String text;
   final bool highlight;
   final bool feasibleToday;
+  final bool aligned;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+    return _EyepieceCell(
+      aligned: aligned,
       child: Text(
         text,
         textAlign: TextAlign.center,
@@ -886,6 +1063,7 @@ class _TableValueCell extends StatelessWidget {
     this.text, {
     required this.muted,
     required this.feasibleToday,
+    required this.aligned,
     this.small = false,
   });
 
@@ -893,6 +1071,7 @@ class _TableValueCell extends StatelessWidget {
   final bool muted;
   final bool feasibleToday;
   final bool small;
+  final bool aligned;
 
   @override
   Widget build(BuildContext context) {
@@ -902,14 +1081,46 @@ class _TableValueCell extends StatelessWidget {
         ? AppColors.textSecondary
         : AppColors.textPrimary;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+    return _EyepieceCell(
+      aligned: aligned,
       child: Text(
         text,
         textAlign: TextAlign.center,
-        maxLines: small ? 3 : 1,
-        overflow: TextOverflow.ellipsis,
+        maxLines: aligned ? null : (small ? 3 : 1),
+        overflow: aligned ? null : TextOverflow.ellipsis,
         style: TextStyle(color: color, fontSize: small ? 10 : 12, height: 1.25),
+      ),
+    );
+  }
+}
+
+class _EyepieceCell extends StatelessWidget {
+  const _EyepieceCell({
+    required this.aligned,
+    required this.child,
+    this.isLabel = false,
+  });
+
+  final bool aligned;
+  final Widget child;
+  final bool isLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: aligned || isLabel ? 6 : 4,
+        vertical: 6,
+      ),
+      child: child,
+    );
+    if (!aligned) return content;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 32),
+      child: Align(
+        alignment: isLabel ? Alignment.centerLeft : Alignment.center,
+        heightFactor: 1,
+        child: content,
       ),
     );
   }

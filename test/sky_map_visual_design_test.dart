@@ -1,9 +1,13 @@
 import 'dart:ui';
 
+import 'package:astro_journal/core/constants/catalog_type.dart';
+import 'package:astro_journal/core/constants/object_type.dart';
 import 'package:astro_journal/data/models/sky_map_render_object.dart';
+import 'package:astro_journal/features/sky_map/widgets/painters/catalog_object_painter.dart';
 import 'package:astro_journal/features/sky_map/widgets/painters/sky_map_background_painter.dart';
 import 'package:astro_journal/features/sky_map/widgets/painters/sky_map_composite_painter.dart';
 import 'package:astro_journal/features/sky_map/widgets/sky_map_visual_style.dart';
+import 'package:astro_journal/features/sky_map/widgets/sky_map_object_symbol.dart';
 import 'package:astro_journal/services/sky_map_horizontal_projection_service.dart';
 import 'package:flutter/material.dart' hide Image;
 import 'package:flutter/rendering.dart';
@@ -48,6 +52,133 @@ void main() {
         SkyMapVisualStyle.objectColor(SkyMapShapeKind.nebula),
         SkyMapVisualStyle.nebula,
       );
+      final background = SkyMapVisualStyle.background.computeLuminance();
+      for (final color in colors) {
+        expect(
+          (color.computeLuminance() + .05) / (background + .05),
+          greaterThan(5),
+        );
+      }
+    });
+
+    testWidgets('five deep-sky symbols remain different at a 9px render size', (
+      tester,
+    ) async {
+      final kinds = [
+        SkyMapObjectSymbolKind.galaxy,
+        SkyMapObjectSymbolKind.nebula,
+        SkyMapObjectSymbolKind.openCluster,
+        SkyMapObjectSymbolKind.globularCluster,
+        SkyMapObjectSymbolKind.planetaryNebula,
+      ];
+      final signatures = await tester.runAsync(() async {
+        final shapes = <String>{};
+        for (final kind in kinds) {
+          final recorder = PictureRecorder();
+          SkyMapObjectSymbolPainter.paint(
+            Canvas(recorder),
+            center: const Offset(8, 8),
+            kind: kind,
+            color: Colors.white,
+            size: 9,
+          );
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(16, 16);
+          final pixels = (await image.toByteData())!;
+          final mask = List.generate(
+            16 * 16,
+            (i) => pixels.getUint8(i * 4 + 3) >= 128 ? '1' : '0',
+          ).join();
+          expect('1'.allMatches(mask).length, greaterThan(6));
+          shapes.add(mask);
+          image.dispose();
+          picture.dispose();
+        }
+        return shapes;
+      });
+      expect(signatures, hasLength(5));
+    });
+
+    testWidgets('wide maps label bright codes and keep dense labels clear', (
+      tester,
+    ) async {
+      const viewport = Size(400, 600);
+      SkyMapRenderObject object(
+        String id,
+        CatalogType catalog,
+        double mag,
+        Offset pos,
+      ) => SkyMapRenderObject(
+        catalogId: id,
+        name: id,
+        objectType: ObjectType.galaxy,
+        catalog: catalog,
+        magnitude: mag,
+        raDeg: 0,
+        decDeg: 0,
+        altitudeDeg: 45,
+        screenX: pos.dx,
+        screenY: pos.dy,
+        renderWidth: 10,
+        renderHeight: 8,
+      );
+      final bright = object(
+        'M31',
+        CatalogType.messier,
+        3.4,
+        const Offset(140, 200),
+      );
+      final faint = object(
+        'NGC 4321',
+        CatalogType.ngc,
+        11,
+        const Offset(300, 360),
+      );
+      final wide = CatalogObjectPainter(
+        objects: [bright, faint],
+        selectedId: null,
+        showLabels: true,
+        viewHeightDeg: 150,
+      );
+      expect(wide.debugLabelBounds(viewport).keys, ['M31']);
+
+      final crowded = [
+        for (var i = 0; i < 144; i++)
+          object(
+            'M$i',
+            CatalogType.messier,
+            5,
+            Offset(130 + (i % 12) * 9.0, 110 + (i ~/ 12) * 9.0),
+          ),
+        faint,
+      ];
+      final map = CatalogObjectPainter(
+        objects: crowded,
+        selectedId: faint.catalogId,
+        showLabels: true,
+        viewHeightDeg: 120,
+      );
+      final labels = map.debugLabelBounds(viewport);
+      expect(labels.keys.first, faint.catalogId);
+      expect(labels.length, lessThanOrEqualTo(map.labelBudgetFor(viewport)));
+      expect(
+        map.labelBudgetFor(const Size(350, 520)),
+        lessThan(map.labelBudgetFor(viewport)),
+      );
+      for (final label in labels.entries) {
+        expect(
+          crowded
+              .map(CatalogObjectPainter.markerBounds)
+              .any(label.value.overlaps),
+          isFalse,
+        );
+        expect(
+          labels.entries
+              .where((other) => other.key != label.key)
+              .any((other) => label.value.overlaps(other.value)),
+          isFalse,
+        );
+      }
     });
 
     test('sun altitude selects the standard daylight and twilight phases', () {

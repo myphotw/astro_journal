@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -81,6 +83,7 @@ import '../../services/scheduler_engine.dart';
 import '../../services/recommendation_settings_service.dart';
 import '../../services/base_exposure_settings_service.dart';
 import '../../services/season_planner_filter_service.dart';
+import '../../services/target_photo_order_service.dart';
 import '../../services/tonight_shooting_plan_service.dart';
 import '../../services/splash_image_service.dart';
 import '../../services/weather_cache_service.dart';
@@ -336,6 +339,7 @@ class AppProviders {
     final metadataService = MetadataService();
     final catalogSearchService = CatalogSearchService();
     late void Function() invalidateStatsRecords;
+    late Future<void> Function() refreshCatalogPhotoCounts;
     final galleryShootingRecordRepository =
         GalleryShootingRecordRepositoryAdapter(
           galleryRepository: galleryRepository,
@@ -348,7 +352,10 @@ class AppProviders {
           syncOutboxRepository: syncOutboxRepository,
           syncCoordinator: syncCoordinator,
           catalogCaptureProjection: catalogCaptureProjection,
-          onRecordsChanged: () => invalidateStatsRecords(),
+          onRecordsChanged: () {
+            invalidateStatsRecords();
+            unawaited(refreshCatalogPhotoCounts());
+          },
         );
     final metadataPipeline = PhotoMetadataPipeline(
       metadataService: metadataService,
@@ -356,7 +363,6 @@ class AppProviders {
     );
     final registrationService = PhotoRegistrationService(
       photoService: photoService,
-      geocodingService: geocodingService,
       apiKeyService: apiKeyService,
       exifService: exifService,
       shootingRecordRepository: shootingRecordRepository,
@@ -478,11 +484,15 @@ class AppProviders {
       displayPreferences: mobileDisplayPreferences,
     );
 
+    final targetPhotoOrder = TargetPhotoOrderService();
+    refreshCatalogPhotoCounts = catalogViewModel.refreshRegisteredPhotoCounts;
     galleryViewModel = GalleryViewModel(
       galleryShootingRecordRepository,
       catalogRepository,
       catalogSearchService,
       equipmentRepository: equipmentRepository,
+      photoOrder: targetPhotoOrder,
+      onCanonicalRecordsLoaded: catalogViewModel.acceptRegisteredPhotoRecords,
     );
 
     final plateSolveViewModel = PlateSolveViewModel(
@@ -540,7 +550,12 @@ class AppProviders {
     );
     refreshAfterPull = () async {
       await galleryViewModel.load(silent: true, afterPull: true);
-      await tcBackendViewModel.refreshPlateSolveSummary();
+      await Future.wait([
+        // A pull-only Gallery load can contain an incomplete initial cache.
+        // Use the normal full-snapshot contract for registered photo counts.
+        catalogViewModel.refreshRegisteredPhotoCounts(),
+        tcBackendViewModel.refreshPlateSolveSummary(),
+      ]);
     };
 
     equipmentViewModel = EquipmentViewModel(equipmentRepository);
@@ -638,6 +653,7 @@ class AppProviders {
       ),
       Provider<MetadataService>.value(value: metadataService),
       Provider<CatalogSearchService>.value(value: catalogSearchService),
+      Provider<TargetPhotoOrderService>.value(value: targetPhotoOrder),
       ChangeNotifierProvider<CatalogCaptureProjectionService>.value(
         value: catalogCaptureProjection,
       ),

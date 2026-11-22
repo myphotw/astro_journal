@@ -121,7 +121,7 @@ void main() {
     expect(itemIds(), unorderedEquals(['M42', 'NGC40']));
     vm.toggleCatalogFilter(CatalogType.ngc);
     await Future<void>.delayed(Duration.zero);
-    expect(itemIds(), ['M42']);
+    expect(itemIds(), ['NGC40']);
 
     vm.selectDisplayScope(CatalogDisplayScope.famous);
     vm.setViewMode(SeasonPlannerViewMode.byMonth);

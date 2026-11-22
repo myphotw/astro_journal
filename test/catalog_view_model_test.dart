@@ -32,8 +32,7 @@ class _FakeCatalogRepository implements CatalogRepository {
     required double raDeg,
     required double decDeg,
     required double radiusDeg,
-  }) async =>
-      const [];
+  }) async => const [];
 
   @override
   Future<List<CatalogObject>> findObjectsInPhotoField({
@@ -42,8 +41,7 @@ class _FakeCatalogRepository implements CatalogRepository {
     required double fovWidthDeg,
     required double fovHeightDeg,
     required double rotationDeg,
-  }) async =>
-      const [];
+  }) async => const [];
 
   @override
   Future<CatalogObject?> getById(String id) async {
@@ -76,8 +74,16 @@ class _FakeCatalogRepository implements CatalogRepository {
 }
 
 class _FakeShootingRecordRepository implements ShootingRecordRepository {
+  _FakeShootingRecordRepository([this.items = const []]);
+
+  final List<ShootingRecord> items;
+  int bulkReads = 0;
+
   @override
-  Future<List<ShootingRecord>> getAll() async => [];
+  Future<List<ShootingRecord>> getAll() async {
+    bulkReads++;
+    return List.of(items);
+  }
 
   @override
   Future<List<ShootingRecord>> getByCelestialObjectId(String id) async => [];
@@ -93,8 +99,7 @@ class _FakeShootingRecordRepository implements ShootingRecordRepository {
     String celestialObjectId,
     DateTime capturedAt, {
     Duration tolerance = const Duration(minutes: 1),
-  }) async =>
-      null;
+  }) async => null;
 
   @override
   Future<void> save(ShootingRecord record) async {}
@@ -158,6 +163,70 @@ void main() {
     );
   }
 
+  test(
+    'registered quantities use one canonical record read and refresh',
+    () async {
+      final target = obj(id: 'M31', type: '은하');
+      final alias = obj(
+        id: 'NGC224',
+        type: '은하',
+        catalog: CatalogType.ngc,
+        isPrimary: false,
+        primaryCatalogId: target.id,
+      );
+      final empty = obj(id: 'M42', type: '성운');
+      final catalog = _FakeCatalogRepository([target, alias, empty]);
+      ShootingRecord photo(
+        String id,
+        String targetId, {
+        String? uri = 'photo.jpg',
+      }) => ShootingRecord(
+        id: id,
+        celestialObjectId: targetId,
+        photoUri: uri,
+        capturedAt: DateTime(2026),
+        createdAt: DateTime(2026),
+      );
+      final remote = photo(
+        'remote:3',
+        'NGC224',
+        uri: 'https://example.invalid/3.jpg',
+      );
+      final local = photo('local', 'M31');
+      final records = _FakeShootingRecordRepository([
+        remote,
+        local,
+        local,
+        photo('note', 'M42', uri: null),
+      ]);
+      CatalogViewModel create() => CatalogViewModel(
+        catalog,
+        records,
+        _FakeEquipmentRepository(),
+        const EquipmentRecommendationService(),
+      );
+      final viewModel = create();
+      addTearDown(viewModel.dispose);
+      await viewModel.load(deferHeavyWork: true);
+      expect(viewModel.registeredPhotoCountFor(target), 2);
+      expect(viewModel.registeredPhotoCountFor(alias), 2);
+      expect(viewModel.registeredPhotoCountFor(empty), 0);
+      expect(records.bulkReads, 1);
+      final added = photo('added', 'M42');
+      records.items.add(added);
+      viewModel.acceptRegisteredPhotoRecords(await records.getAll());
+      expect(viewModel.registeredPhotoCountFor(empty), 1);
+      records.items.remove(remote);
+      await viewModel.refreshRegisteredPhotoCounts();
+      expect(viewModel.registeredPhotoCountFor(target), 1);
+      final reopened = create();
+      addTearDown(reopened.dispose);
+      await reopened.load(deferHeavyWork: true);
+      expect(reopened.registeredPhotoCountFor(target), 1);
+      expect(reopened.registeredPhotoCountFor(empty), 1);
+    },
+  );
+
   group('CatalogViewModel filters', () {
     late CatalogViewModel vm;
 
@@ -203,16 +272,8 @@ void main() {
     test('sort order changes list ordering', () async {
       final sortVm = CatalogViewModel(
         _FakeCatalogRepository([
-          obj(
-            id: 'm42',
-            type: '발광성운',
-            commonName: '오리온 대성운',
-          ),
-          obj(
-            id: 'm1',
-            type: '초신성잔해',
-            commonName: '게성운',
-          ),
+          obj(id: 'm42', type: '발광성운', commonName: '오리온 대성운'),
+          obj(id: 'm1', type: '초신성잔해', commonName: '게성운'),
         ]),
         _FakeShootingRecordRepository(),
         _FakeEquipmentRepository(),
@@ -226,74 +287,94 @@ void main() {
     });
   });
 
-  test('famous IDs are exact and combine with catalog and kind filters', () async {
-    final repository = _FakeCatalogRepository([
+  test(
+    'famous IDs are exact and combine with catalog and kind filters',
+    () async {
+      final repository = _FakeCatalogRepository([
         obj(id: 'M42', type: '발광성운'),
         obj(id: 'M31', type: '은하'),
         obj(id: 'NGC2237', type: '발광성운', catalog: CatalogType.ngc),
         obj(id: 'NGC40', type: '행성상성운', catalog: CatalogType.ngc),
         obj(id: 'm42', type: '발광성운'),
       ]);
-    final remote = FakeCatalogFavoritesRemote(['M42', 'M31', 'NGC2237']);
-    final favorites = CatalogFavoriteController(
-      remoteApi: remote,
-      cache: FakeCatalogFavoritesCache(),
-      catalogRepository: repository,
-    );
-    final vm = CatalogViewModel(
-      repository,
-      _FakeShootingRecordRepository(),
-      _FakeEquipmentRepository(),
-      const EquipmentRecommendationService(),
-      catalogFavorites: favorites,
-    );
-    addTearDown(favorites.dispose);
-    addTearDown(vm.dispose);
-    await vm.load();
-    await favorites.initialize();
+      final remote = FakeCatalogFavoritesRemote(['M42', 'M31', 'NGC2237']);
+      final favorites = CatalogFavoriteController(
+        remoteApi: remote,
+        cache: FakeCatalogFavoritesCache(),
+        catalogRepository: repository,
+      );
+      final vm = CatalogViewModel(
+        repository,
+        _FakeShootingRecordRepository(),
+        _FakeEquipmentRepository(),
+        const EquipmentRecommendationService(),
+        catalogFavorites: favorites,
+      );
+      addTearDown(favorites.dispose);
+      addTearDown(vm.dispose);
+      await vm.load();
+      await favorites.initialize();
 
-    expect(vm.displayScope, CatalogDisplayScope.famous);
-    expect(vm.objects.map((o) => o.id), unorderedEquals([
-      'M42', 'M31', 'NGC2237',
-    ]));
-    vm.selectTab(CatalogType.ngc);
-    vm.selectKindFilter(CatalogKindFilter.nebula);
-    expect(vm.objects.map((o) => o.id), ['NGC2237']);
-    vm.selectDisplayScope(CatalogDisplayScope.all);
-    expect(vm.objects.map((o) => o.id), unorderedEquals(['NGC40', 'NGC2237']));
-    vm.selectDisplayScope(CatalogDisplayScope.famous);
-    expect(vm.objects.map((o) => o.id), ['NGC2237']);
-    await favorites.toggle('NGC2237');
-    expect(vm.objects, isEmpty);
-    await favorites.toggle('NGC40');
-    expect(vm.objects.map((o) => o.id), ['NGC40']);
-  });
+      expect(vm.displayScope, CatalogDisplayScope.famous);
+      expect(
+        vm.objects.map((o) => o.id),
+        unorderedEquals(['M42', 'M31', 'NGC2237']),
+      );
+      vm.selectTab(CatalogType.ngc);
+      vm.selectKindFilter(CatalogKindFilter.nebula);
+      expect(vm.objects.map((o) => o.id), ['NGC2237']);
+      vm.selectDisplayScope(CatalogDisplayScope.all);
+      expect(
+        vm.objects.map((o) => o.id),
+        unorderedEquals(['NGC40', 'NGC2237']),
+      );
+      vm.selectDisplayScope(CatalogDisplayScope.famous);
+      expect(vm.objects.map((o) => o.id), ['NGC2237']);
+      await favorites.toggle('NGC2237');
+      expect(vm.objects, isEmpty);
+      await favorites.toggle('NGC40');
+      expect(vm.objects.map((o) => o.id), ['NGC40']);
+    },
+  );
 
-  test('scoped search preserves approved alias hits and omits unapproved IDs', () {
-    final alias = obj(
-      id: 'NGC1976',
-      type: '성운',
-      isPrimary: false,
-      primaryCatalogId: 'M42',
-    );
-    final objects = [
-      obj(id: 'M42', type: '성운', aliases: ['Test cloud']),
-      obj(id: 'NGC40', type: '성운', aliases: ['Test cloud']),
-      alias,
-    ];
-    CatalogSearchService.invalidateIndex();
-    addTearDown(CatalogSearchService.invalidateIndex);
-    final service = CatalogSearchService();
+  test(
+    'scoped search preserves approved alias hits and omits unapproved IDs',
+    () {
+      final alias = obj(
+        id: 'NGC1976',
+        type: '성운',
+        isPrimary: false,
+        primaryCatalogId: 'M42',
+      );
+      final objects = [
+        obj(id: 'M42', type: '성운', aliases: ['Test cloud']),
+        obj(id: 'NGC40', type: '성운', aliases: ['Test cloud']),
+        alias,
+      ];
+      CatalogSearchService.invalidateIndex();
+      addTearDown(CatalogSearchService.invalidateIndex);
+      final service = CatalogSearchService();
 
-    const managedIds = {'M42'};
-    expect(service.search('NGC1976', objects, allowedPrimaryIds: managedIds)
-        .map((o) => o.id), ['M42']);
-    expect(service.search('Test cloud', objects, allowedPrimaryIds: managedIds)
-        .map((o) => o.id), ['M42']);
-    expect(service.search('NGC40', objects, allowedPrimaryIds: managedIds),
-        isEmpty);
-    expect(service.search('NGC40', objects).map((o) => o.id), ['NGC40']);
-  });
+      const managedIds = {'M42'};
+      expect(
+        service
+            .search('NGC1976', objects, allowedPrimaryIds: managedIds)
+            .map((o) => o.id),
+        ['M42'],
+      );
+      expect(
+        service
+            .search('Test cloud', objects, allowedPrimaryIds: managedIds)
+            .map((o) => o.id),
+        ['M42'],
+      );
+      expect(
+        service.search('NGC40', objects, allowedPrimaryIds: managedIds),
+        isEmpty,
+      );
+      expect(service.search('NGC40', objects).map((o) => o.id), ['NGC40']);
+    },
+  );
 
   group('CatalogViewModel search navigation', () {
     late CatalogViewModel vm;
@@ -312,11 +393,7 @@ void main() {
       );
 
       vm = CatalogViewModel(
-        _FakeCatalogRepository([
-          m1,
-          obj(id: 'M42', type: '발광성운'),
-          ngc6818,
-        ]),
+        _FakeCatalogRepository([m1, obj(id: 'M42', type: '발광성운'), ngc6818]),
         _FakeShootingRecordRepository(),
         _FakeEquipmentRepository(),
         const EquipmentRecommendationService(),
@@ -325,8 +402,11 @@ void main() {
     });
 
     test('green search finds NGC6818 via Green Mars Nebula alias', () {
-      final results =
-          CatalogSearchService().search('green', vm.allObjects, index: vm.searchIndex);
+      final results = CatalogSearchService().search(
+        'green',
+        vm.allObjects,
+        index: vm.searchIndex,
+      );
       expect(results.map((object) => object.id), contains('NGC6818'));
     });
 
@@ -338,20 +418,14 @@ void main() {
 
       expect(resolved.id, 'NGC6818');
       expect(navigation.first.id, 'NGC6818');
-      expect(
-        CatalogDetailViewModel.indexOfObject(navigation, resolved),
-        0,
-      );
+      expect(CatalogDetailViewModel.indexOfObject(navigation, resolved), 0);
     });
 
     test('search navigation keeps selected object first on all tab', () {
       final navigation = vm.navigationTargetsForSearch(ngc6818);
 
       expect(navigation.first.id, 'NGC6818');
-      expect(
-        CatalogDetailViewModel.indexOfObject(navigation, ngc6818),
-        0,
-      );
+      expect(CatalogDetailViewModel.indexOfObject(navigation, ngc6818), 0);
     });
   });
 

@@ -40,8 +40,12 @@ class _Equipment extends Fake implements EquipmentRepository {
 }
 
 class _Sites extends Fake implements ObservationSiteRepository {
+  _Sites([this.items = const []]);
+  final List<ObservationSite> items;
+
   @override
-  Future<List<ObservationSite>> list({bool includeDeleted = false}) async => [];
+  Future<List<ObservationSite>> list({bool includeDeleted = false}) async =>
+      items;
 }
 
 class _Photos extends ChangeNotifier
@@ -54,6 +58,109 @@ class _Photos extends ChangeNotifier
 }
 
 void main() {
+  testWidgets(
+    'batch positions are independent and explicit site keeps its address',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 960));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final site = ObservationSite(
+        id: 'gurye',
+        name: '구례 관측지',
+        address: '전라남도 구례군 산동면',
+        latitude: 37,
+        longitude: 127,
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      );
+      RegistrationSession newPhoto(String filename, {double? lat}) =>
+          RegistrationSession(
+            payload: PhotoRegistrationPayload(
+              photoId: filename,
+              localPath: filename,
+              originalFilename: filename,
+              exifInfo: ExifInfo(
+                filename: filename,
+                size: '1',
+                date: '',
+                equipment: '',
+                focal: '',
+                fstop: '',
+                exposure: '',
+                iso: '',
+                resolution: '',
+                lat: lat,
+                lng: lat == null ? null : 127,
+                address: lat == null ? null : site.address,
+              ),
+              metadata: const PhotoMetadata(),
+            ),
+            selectedObject: _object,
+          );
+      final source = newPhoto('original.jpg', lat: 37.000000123);
+      final noGps = newPhoto('no-gps.jpg');
+      addTearDown(source.disposeNotifiers);
+      addTearDown(noGps.disposeNotifiers);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<EquipmentRepository>.value(value: _Equipment()),
+            Provider<ObservationSiteRepository>.value(value: _Sites([site])),
+            ChangeNotifierProvider<PhotoFirstRegistrationViewModel>.value(
+              value: _Photos(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: ThemeData(platform: TargetPlatform.windows),
+            home: PcPhotoRegistrationScreen(initialSessions: [source, noGps]),
+          ),
+        ),
+      );
+      // These injected sessions have no decoded thumbnail; the placeholder
+      // spinner stays animated. Advance the relevant transitions only.
+      Future<void> pumpLocation() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump();
+      }
+
+      await pumpLocation();
+      expect(find.textContaining('주소:'), findsNothing);
+      expect(source.toConfirmedMetadata().lat, isNull);
+      expect(source.toConfirmedMetadata().address, isNull);
+      expect(source.toConfirmedMetadata().locationName, isNull);
+
+      final picker = find.byKey(const Key('capture-site-menu'));
+      Future<void> selectSavedSite() async {
+        await tester.ensureVisible(picker);
+        await tester.tap(picker);
+        await pumpLocation();
+        await tester.tap(find.widgetWithText(MenuItemButton, '구례 관측지'));
+        await pumpLocation();
+      }
+
+      await selectSavedSite();
+      source.applyEnrichedPayload(
+        source.payload.copyWith(
+          exifInfo: source.exifInfo.copyWith(lat: 41, lng: 129),
+        ),
+      );
+      await pumpLocation();
+      expect(source.toConfirmedMetadata().lat, site.latitude);
+      expect(source.toConfirmedMetadata().address, site.address);
+
+      await tester.tap(find.text('no-gps.jpg'));
+      await pumpLocation();
+      expect(noGps.toConfirmedMetadata().address, isNull);
+      expect(noGps.toConfirmedMetadata().lat, isNull);
+      await selectSavedSite();
+      expect(find.text('주소: ${site.address}'), findsOneWidget);
+      expect(noGps.toConfirmedMetadata().locationName, site.name);
+      expect(noGps.toConfirmedMetadata().address, site.address);
+      expect(noGps.toConfirmedMetadata().lat, site.latitude);
+      expect(source.toConfirmedMetadata().lat, site.latitude);
+    },
+  );
+
   testWidgets(
     'catalog entry retains the desktop queue, preview, and details columns',
     (tester) async {
@@ -171,7 +278,8 @@ void main() {
     expect(queueY, lessThan(previewY));
     expect(previewY, lessThan(detailsY));
     expect(find.text('대상 검색'), findsOneWidget);
-    expect(find.text('주소 검색 · 즐겨찾는 관측지 · 지도'), findsOneWidget);
+    expect(find.text('저장 관측지 선택'), findsOneWidget);
+    expect(find.textContaining('주소 검색'), findsNothing);
     expect(find.text('등록 전 촬영 · 위치 · Plate Solve 요약'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -246,7 +354,9 @@ void main() {
     expect(equipmentItem, findsOneWidget);
     expect(tester.getTopLeft(find.text('관측 위치')).dy, locationY);
     final equipmentBottom = tester.getBottomLeft(equipmentField).dy;
-    final equipmentMenuTop = tester.getTopLeft(find.byType(MenuItemButton).first).dy;
+    final equipmentMenuTop = tester
+        .getTopLeft(find.byType(MenuItemButton).first)
+        .dy;
     expect(equipmentMenuTop, greaterThanOrEqualTo(equipmentBottom - 20));
     expect(equipmentMenuTop, lessThanOrEqualTo(equipmentBottom + 24));
     await tester.tap(equipmentItem);

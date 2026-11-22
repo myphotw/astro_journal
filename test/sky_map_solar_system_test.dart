@@ -234,7 +234,7 @@ void main() {
         favoriteViewModel.visibleObjects.map((object) => object.catalogId),
         contains('solar_6'),
       );
-      expect(favoriteViewModel.filters.catalogs, {CatalogType.messier});
+      expect(favoriteViewModel.filters.catalogs, isEmpty);
       expect(favoriteViewModel.filters.showSolarSystem, isFalse);
 
       favoriteViewModel.selectObject(
@@ -246,8 +246,11 @@ void main() {
       expect(favoriteViewModel.filters.showSolarSystem, isFalse);
 
       favoriteViewModel.setFamousOnly(false);
-      expect(favoriteViewModel.filters.catalogs, {CatalogType.messier});
+      expect(favoriteViewModel.filters.catalogs, isEmpty);
       expect(favoriteViewModel.filters.showSolarSystem, isFalse);
+      // The switch resets prior choices; an explicit normal-mode catalog
+      // restriction must still hide objects outside the selected catalog.
+      favoriteViewModel.toggleCatalog(CatalogType.messier);
       favoriteViewModel.focusOnSkyPosition(raDeg: 97.5, decDeg: 5.0);
       expect(
         favoriteViewModel.visibleObjects.map((object) => object.catalogId),

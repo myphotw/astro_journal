@@ -416,7 +416,8 @@ void main() {
       vm.showFovForEquipment(equipment);
       expect(vm.showFovOverlay, isTrue);
       expect(vm.fovCorners, hasLength(4));
-      expect(vm.filters.catalogs, contains(CatalogType.messier));
+      expect(vm.filters.catalogs, isEmpty);
+      expect(vm.filters.matches(object), isTrue);
       vm.dispose();
     });
 

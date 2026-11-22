@@ -136,7 +136,7 @@ class SeasonPlannerViewModel extends ChangeNotifier {
     Set<CatalogType> next;
 
     if (_catalogFilters.isEmpty) {
-      next = Set<CatalogType>.from(all)..remove(catalog);
+      next = {catalog};
     } else if (_catalogFilters.contains(catalog)) {
       next = Set<CatalogType>.from(_catalogFilters)..remove(catalog);
     } else {

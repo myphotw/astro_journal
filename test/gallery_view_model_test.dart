@@ -4,6 +4,7 @@ import 'package:astro_journal/core/constants/catalog_type.dart';
 import 'package:astro_journal/core/constants/gallery_object_category.dart';
 import 'package:astro_journal/data/models/catalog_candidate.dart';
 import 'package:astro_journal/data/models/catalog_object.dart';
+import 'package:astro_journal/data/models/exif_info.dart';
 import 'package:astro_journal/data/models/shooting_record.dart';
 import 'package:astro_journal/data/repositories/catalog_repository.dart';
 import 'package:astro_journal/data/repositories/shooting_record_repository.dart';
@@ -138,11 +139,68 @@ void main() {
       expect(viewModel.filteredRecords.first.celestialObjectId, 'M27');
     });
 
+    test('성단은 성운과 별개로 선택된다', () async {
+      await viewModel.load();
+      viewModel.setCategoryFilter(GalleryObjectCategory.cluster);
+      expect(viewModel.filteredRecords.single.celestialObjectId, 'M13');
+    });
+
+    test('reset clears only location and type; date groups stay intact', () async {
+      await viewModel.load();
+      viewModel.setCategoryFilter(GalleryObjectCategory.cluster);
+      viewModel.setLocationFilter('선택한 장소');
+      viewModel.setSearchQuery('M27');
+      viewModel.setSortOrder(GallerySortOrder.oldestFirst);
+      viewModel.setViewMode(GalleryViewMode.byDate);
+      viewModel.toggleFavoritesOnly();
+      expect(viewModel.filteredRecords, isEmpty);
+
+      viewModel.clearFilters();
+      expect(viewModel.filterLocation, isNull);
+      expect(viewModel.categoryFilter, GalleryObjectCategory.all);
+      expect(viewModel.searchQuery, 'M27');
+      expect(viewModel.sortOrder, GallerySortOrder.oldestFirst);
+      expect(viewModel.viewMode, GalleryViewMode.byDate);
+      expect(viewModel.favoritesOnly, isTrue);
+      final day = viewModel.recordsGroupedByDate.single;
+      expect(day.records.single.id, 'r1');
+      expect(day.date, DateTime(2026, 1, 10));
+    });
+
     test('즐겨찾기 필터', () async {
       await viewModel.load();
       viewModel.toggleFavoritesOnly();
       expect(viewModel.filteredRecords.length, 1);
       expect(viewModel.filteredRecords.first.isFavorite, isTrue);
+    });
+
+    test('address-only records remain selectable by shooting location', () async {
+      const address = '전라남도 구례군 산동면 123';
+      viewModel = GalleryViewModel(
+        _FakeShootingRecordRepository([
+          records.first.copyWith(
+            exif: const ExifInfo(
+              filename: 'a.jpg',
+              size: '',
+              date: '',
+              equipment: '',
+              focal: '',
+              fstop: '',
+              exposure: '',
+              iso: '',
+              resolution: '',
+              address: address,
+            ),
+          ),
+          records.last,
+        ]),
+        _FakeCatalogRepository(catalog),
+        CatalogSearchService(),
+      );
+      await viewModel.load();
+      expect(viewModel.availableLocations, [address]);
+      viewModel.setLocationFilter(address);
+      expect(viewModel.filteredRecords.single.id, records.first.id);
     });
 
     test('대상별 그룹 촬영횟수', () async {
