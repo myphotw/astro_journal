@@ -117,17 +117,9 @@ class HybridGalleryRepository
       final synced = await _visibleItems(
         fetched
             .map(
-              (item) => item.copyWith(
-                syncedAt: syncedAt,
-                plateSolveStatus:
-                    item.plateSolveStatus ??
-                    cachedByRecordId[item.backendRecordId]?.plateSolveStatus,
-                plateSolveJobId:
-                    item.plateSolveJobId ??
-                    cachedByRecordId[item.backendRecordId]?.plateSolveJobId,
-                plateSolve:
-                    item.plateSolve ??
-                    cachedByRecordId[item.backendRecordId]?.plateSolve,
+              (item) => _mergePlateSolve(
+                item.copyWith(syncedAt: syncedAt),
+                cachedByRecordId[item.backendRecordId],
               ),
             )
             .toList(growable: false),
@@ -185,12 +177,9 @@ class HybridGalleryRepository
     }
     try {
       final fetched = await _remoteFactory(baseUrl).getDetail(backendRecordId);
-      final synced = fetched.copyWith(
-        syncedAt: _now(),
-        plateSolveStatus:
-            fetched.plateSolveStatus ?? cachedItem?.plateSolveStatus,
-        plateSolveJobId: fetched.plateSolveJobId ?? cachedItem?.plateSolveJobId,
-        plateSolve: fetched.plateSolve ?? cachedItem?.plateSolve,
+      final synced = _mergePlateSolve(
+        fetched.copyWith(syncedAt: _now()),
+        cachedItem,
       );
       if (synced.plateSolve != null) {
         AppLogger.info(
@@ -492,23 +481,16 @@ class HybridGalleryRepository
     final updated = current.map((existing) {
       if (existing.backendRecordId != item.backendRecordId) return existing;
       replaced = true;
-      return synced.copyWith(
-        plateSolveJobId: synced.plateSolveJobId ?? existing.plateSolveJobId,
-        plateSolve: synced.plateSolve ?? existing.plateSolve,
-      );
+      return _mergePlateSolve(synced, existing);
     }).toList();
-    if (!replaced) updated.add(synced);
+    if (!replaced) updated.add(_mergePlateSolve(synced, null));
     await _write(
       _listCacheKey,
       updated.map((entry) => entry.toJson()).toList(),
     );
     final detailKey = 'astro:gallery:detail:${item.backendRecordId}';
     final existingDetail = _cachedItem(await _cache.read(detailKey));
-    final mergedDetail = synced.copyWith(
-      plateSolveJobId:
-          synced.plateSolveJobId ?? existingDetail?.plateSolveJobId,
-      plateSolve: synced.plateSolve ?? existingDetail?.plateSolve,
-    );
+    final mergedDetail = _mergePlateSolve(synced, existingDetail);
     await _write(detailKey, mergedDetail.toJson());
     // Keep an ACTIVE watermark so an old soft-absence event cannot hide the
     // restored row again, including after restarting the app.
@@ -702,6 +684,40 @@ class HybridGalleryRepository
   bool _isFresh(GalleryCacheEntry? entry, Duration ttl) =>
       entry != null && _now().difference(entry.cachedAt) <= ttl;
 
+  GalleryItem _mergePlateSolve(GalleryItem item, GalleryItem? previous) {
+    final sameAsset =
+        previous != null &&
+        previous.backendRecordId == item.backendRecordId &&
+        previous.backendFileId == item.backendFileId &&
+        (item.commonFileId == null ||
+            previous.commonFileId == null ||
+            item.commonFileId == previous.commonFileId);
+    final prior = sameAsset ? previous : null;
+    final sameOrUnknownJob =
+        item.plateSolveJobId == null || item.plateSolveJobId == prior?.plateSolveJobId;
+    final status = item.plateSolveStatus ??
+        (sameOrUnknownJob ? prior?.plateSolveStatus : null);
+    final result = galleryPlateSolveForJob(
+      status: status,
+      jobId: item.plateSolveJobId,
+      result: item.plateSolve,
+      previousJobId: prior?.plateSolveJobId,
+      previousResult: galleryPlateSolveForJob(
+        status: prior?.plateSolveStatus,
+        jobId: prior?.plateSolveJobId,
+        result: prior?.plateSolve,
+      ),
+    );
+    return item.copyWith(
+      plateSolveStatus: status,
+      // An explicit status without a job ID does not identify the old job.
+      plateSolveJobId: item.plateSolveJobId ??
+          (item.plateSolveStatus == null ? prior?.plateSolveJobId : null),
+      plateSolve: result,
+      clearPlateSolve: result == null,
+    );
+  }
+
   bool _isDetailHydrated(GalleryItem? item) {
     if (item?.commonFileId == null) return false;
     if (!item!.equipmentFieldsPresent ||
@@ -713,13 +729,7 @@ class HybridGalleryRepository
     if (status == null) return true;
     if (item.plateSolveJobId == null) return false;
     if (status != PlateSolveQueueStatus.completed) return true;
-    final result = item.plateSolve;
-    if (result == null) return false;
-    // A legacy detail cache can contain scalar solve data without proving that
-    // the current Gallery detail `wcs` contract was checked. Rehydrate it once;
-    // the current mapper preserves the backend payload in rawWcsJson even when
-    // an older backend record legitimately has wcs=null.
-    return result.hasFullWcs || (result.rawWcsJson?.isNotEmpty ?? false);
+    return item.plateSolve?.hasOverlayCoordinates == true;
   }
 
   List<GalleryItem> _cachedItems(GalleryCacheEntry? entry) {

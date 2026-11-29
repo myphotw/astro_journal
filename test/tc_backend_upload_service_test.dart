@@ -132,6 +132,7 @@ void main() {
       ),
     );
     expect(result.success, isTrue);
+    expect(result.uploadJobId, 'job-1');
     expect(result.backendFileId, 'sha-file');
     expect(result.commonFileId, 178);
     expect(result.backendRecordId, 'record-1');
@@ -139,6 +140,7 @@ void main() {
     final body = jsonDecode(requests.last.body) as Map<String, dynamic>;
     expect(body['file_id'], 178);
     expect(body['file_id'], isA<int>());
+    expect(body['upload_job_id'], 'job-1');
     expect(body['catalog_object_id'], 'M42');
     expect(body['captured_at'], '2026-01-01T18:04:05.000Z');
     expect(body['location_name'], 'Seoul');
@@ -192,18 +194,58 @@ void main() {
     expect(sent.body, isNot(contains('name="target_display_name"')));
   });
 
-  test('stage create forwards durable client_record_id', () async {
+  test('fallback create uses each immediate upload response job ID', () async {
+    await settings.save(
+      const TcBackendSettings(baseUrl: 'https://backend.example', enabled: true),
+    );
+    const jobIds = [
+      '11111111-1111-4111-8111-111111111111',
+      '22222222-2222-4222-8222-222222222222',
+    ];
+    var uploadCount = 0;
+    final createBodies = <Map<String, dynamic>>[];
+    final service = TcBackendUploadService(
+      settingsService: settings,
+      client: MockClient((request) async {
+        if (request.url.path == '/api/common/upload') {
+          return http.Response(
+            jsonEncode({
+              'job_id': jobIds[uploadCount++],
+              'backend_file_id': 'sha-file',
+              'common_file_id': 178,
+            }),
+            200,
+          );
+        }
+        expect(request.method, 'POST');
+        expect(request.url.path, '/api/astro/records');
+        createBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response('{"record_id":"record-1"}', 201);
+      }),
+    );
+
+    for (final jobId in jobIds) {
+      final result = await service.uploadRecord(record());
+      expect(result.success, isTrue);
+      expect(result.uploadJobId, jobId);
+    }
+    expect(uploadCount, 2);
+    expect(createBodies.map((body) => body['upload_job_id']), jobIds);
+    expect(createBodies.map((body) => body['file_id']), [178, 178]);
+  });
+
+  test('stage create forwards client_record_id and optional upload_job_id', () async {
     await settings.save(
       const TcBackendSettings(
         baseUrl: 'https://backend.example',
         enabled: true,
       ),
     );
-    late http.Request sent;
+    final requests = <http.Request>[];
     final service = TcBackendUploadService(
       settingsService: settings,
       client: MockClient((request) async {
-        sent = request;
+        requests.add(request);
         return http.Response(
           jsonEncode({'record_id': 'record-1', 'revision': 2}),
           201,
@@ -215,12 +257,23 @@ void main() {
       record(),
       178,
       clientRecordId: 'durable-client-record',
+      uploadJobId: '11111111-1111-4111-8111-111111111111',
+    );
+    await service.createObservationRecord(
+      record(),
+      178,
+      clientRecordId: 'durable-client-record',
     );
 
-    final body = jsonDecode(sent.body) as Map<String, dynamic>;
+    expect(requests, hasLength(2));
+    final body = jsonDecode(requests.first.body) as Map<String, dynamic>;
+    final legacyBody = jsonDecode(requests.last.body) as Map<String, dynamic>;
     expect(body['file_id'], 178);
     expect(body['file_id'], isA<int>());
     expect(body['client_record_id'], 'durable-client-record');
+    expect(body.remove('upload_job_id'), '11111111-1111-4111-8111-111111111111');
+    expect(legacyBody, isNot(contains('upload_job_id')));
+    expect(legacyBody, body);
   });
 
   test('returns job failure and lowercase streaming SHA-256', () async {

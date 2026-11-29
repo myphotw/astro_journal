@@ -411,7 +411,11 @@ class GalleryViewModel extends ChangeNotifier {
           _catalogMap[record.celestialObjectId] = _remoteCatalogObject(record);
         }
       }
-      _allRecords = records;
+      final previousById = {for (final record in _allRecords) record.id: record};
+      _allRecords = [
+        for (final record in records)
+          record.withGalleryListPlateSolveFrom(previousById[record.id]),
+      ];
       // An incremental-only cache can be incomplete before its first full
       // snapshot. Do not let it replace the catalog's registered totals.
       if (!afterPull) onCanonicalRecordsLoaded?.call(records);
@@ -441,9 +445,9 @@ class GalleryViewModel extends ChangeNotifier {
   Future<ShootingRecord> loadDetailRecord(ShootingRecord record) async {
     try {
       final detailed = await _shootingRecordRepository.getById(record.id);
-      if (detailed == null) return record;
+      if (detailed == null || detailed.id != record.id) return record;
       final resolved = await _resolveEquipmentName(detailed);
-      _replaceRecord(resolved);
+      _replaceRecord(resolved, fromDetail: true);
       return resolved;
     } catch (_) {
       return record;
@@ -460,9 +464,9 @@ class GalleryViewModel extends ChangeNotifier {
       } else {
         detailed = await repository.getById(record.id);
       }
-      if (detailed == null) return record;
+      if (detailed == null || detailed.id != record.id) return record;
       final resolved = await _resolveEquipmentName(detailed);
-      _replaceRecord(resolved);
+      _replaceRecord(resolved, fromDetail: true);
       return resolved;
     } catch (_) {
       return record;
@@ -705,9 +709,14 @@ class GalleryViewModel extends ChangeNotifier {
     return true;
   }
 
-  void _replaceRecord(ShootingRecord updated) {
-    _allRecords =
-        _allRecords.map((r) => r.id == updated.id ? updated : r).toList();
+  void _replaceRecord(ShootingRecord updated, {bool fromDetail = false}) {
+    _allRecords = [
+      for (final record in _allRecords)
+        if (record.id == updated.id)
+          updated.withGalleryListPlateSolveFrom(fromDetail ? null : record)
+        else
+          record,
+    ];
     _invalidatePipelineCache();
     notifyListeners();
   }

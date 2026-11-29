@@ -215,13 +215,16 @@ class GalleryShootingRecordRepositoryAdapter
     final current = _lastRemoteRecords[id];
     final localRecord = await _localRepository.getById(id);
     final backendRecordId =
-        current?.backendRecordId ?? await _linkedBackendRecordId(id);
+        current?.backendRecordId ??
+        await _linkedBackendRecordId(id) ??
+        GalleryObservationProjection.backendRecordIdFromRemoteLocalId(id);
     if (backendRecordId != null) {
       final item = await _galleryRepository.getById(
         backendRecordId,
         forceRefresh: forceRefresh,
       );
       if (item == null) return current ?? localRecord;
+      if (item.backendRecordId != backendRecordId) return current ?? localRecord;
       final catalog = await _catalogRepository.getAll(listOnly: true);
       final detailed = _projectionMapper
           .toProjection(item, catalog: catalog)

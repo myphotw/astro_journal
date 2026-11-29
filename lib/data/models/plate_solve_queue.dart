@@ -20,6 +20,21 @@ enum PlateSolveQueueStatus {
   String get backendValue => name.toUpperCase();
 }
 
+/// Merge only the result body. A known non-completed job cannot carry an old
+/// solution, and an omitted body can only be filled for a confirmed same job.
+PlateSolveResult? galleryPlateSolveForJob({
+  required PlateSolveQueueStatus? status,
+  required String? jobId,
+  required PlateSolveResult? result,
+  String? previousJobId,
+  PlateSolveResult? previousResult,
+}) {
+  if (status != null && status != PlateSolveQueueStatus.completed) return null;
+  if (result != null) return result;
+  if (jobId == null || jobId.isEmpty || jobId != previousJobId) return null;
+  return previousResult?.hasOverlayCoordinates == true ? previousResult : null;
+}
+
 /// Aggregate state returned by `GET /api/astro/plate-solve/summary`.
 class PlateSolveSummary {
   const PlateSolveSummary({

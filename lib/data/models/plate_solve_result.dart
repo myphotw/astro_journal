@@ -116,6 +116,14 @@ class PlateSolveResult {
 
   bool get success => status == PlateSolveStatus.success;
 
+  /// Full WCS is optional: the overlay can project using these scalars alone.
+  bool get hasOverlayCoordinates =>
+      success &&
+      centerRa != null &&
+      centerDec != null &&
+      fovWidth != null &&
+      fovHeight != null;
+
   /// 이미지 중심 적경 (degrees) — calibration `ra` (field center).
   final double? centerRa;
 
@@ -275,14 +283,14 @@ class PlateSolveResult {
   }
 
   static PlateSolveStatus _statusFromJson(Map<String, dynamic> json) {
-    final statusName = json['status'] as String?;
+    final statusName = json['status'];
     if (statusName != null) {
       return PlateSolveStatus.values.firstWhere(
         (s) => s.name == statusName,
         orElse: () => PlateSolveStatus.none,
       );
     }
-    return (json['success'] as bool? ?? false)
+    return json['success'] == true
         ? PlateSolveStatus.success
         : PlateSolveStatus.failed;
   }

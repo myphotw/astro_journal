@@ -203,7 +203,19 @@ class GalleryObservationProjection {
       createdAt: localRecord?.createdAt ?? captureDatetime,
       isRepresentative: representative,
       isFavorite: favorite,
-      plateSolve: plateSolve ?? localRecord?.plateSolve,
+      plateSolve: galleryPlateSolveForJob(
+        status: plateSolveStatus,
+        jobId: plateSolveJobId,
+        result: plateSolve,
+        previousJobId: localRecord?.backendRecordId == backendRecordId &&
+                localRecord?.backendFileId == backendFileId &&
+                (commonFileId == null ||
+                    localRecord?.commonFileId == null ||
+                    localRecord?.commonFileId == commonFileId)
+            ? localRecord?.plateSolveJobId
+            : null,
+        previousResult: localRecord?.plateSolve,
+      ),
       detectMethod: localRecord?.detectMethod,
       analysisStatus: switch (plateSolveStatus) {
         PlateSolveQueueStatus.waiting => AnalysisStatus.waiting,

@@ -99,6 +99,7 @@ void main() {
     expect(upload.statusCalls, 1);
     expect(upload.recordCalls, 1);
     expect(upload.commonFileId, 178);
+    expect(upload.recordUploadJobId, 'job');
     expect(outbox.markedBackendFileId, 'file');
     expect(
       outbox.patches.any(
@@ -327,6 +328,7 @@ void main() {
     expect(upload.startCalls, 0);
     expect(upload.statusCalls, 1);
     expect(upload.recordCalls, 1);
+    expect(upload.recordUploadJobId, 'persistent-job');
     expect(outbox.synced, isTrue);
   });
 
@@ -427,6 +429,8 @@ void main() {
     ).drain();
     expect(upload.clientFileId, 'stable-client-id');
     expect(upload.clientRecordId, 'client-record-id');
+    expect(upload.recordUploadJobId, 'job');
+    expect(outbox.patches.any((patch) => patch['upload_job_id'] == 'job'), isTrue);
     expect(upload.metadata?.toFields(), {
       'observation_date': '2026-08-17',
       'canonical_target_id': 'M42',
@@ -454,6 +458,7 @@ void main() {
 
     expect(stages.clientRecordIds, ['client-record-id', 'client-record-id']);
     expect(stages.commonFileIds, [178, 178]);
+    expect(stages.uploadJobIds, [null, null]);
   });
 
   test('transient record POST failure is scheduled and retried', () async {
@@ -462,6 +467,7 @@ void main() {
     final outbox = _FakeOutbox(
       item(
         state: SyncOutboxState.recordCreating,
+        jobId: 'persisted-upload-job',
         fileId: 'logical-file',
         payload: const {'common_file_id': 178},
       ),
@@ -487,6 +493,7 @@ void main() {
 
     expect(stages.clientRecordIds, ['client-record-id', 'client-record-id']);
     expect(stages.commonFileIds, [178, 178]);
+    expect(stages.uploadJobIds, ['persisted-upload-job', 'persisted-upload-job']);
     expect(outbox.synced, isTrue);
   });
 
@@ -824,6 +831,7 @@ class _FakeStages implements TcBackendUploadStages {
   int startCalls = 0, statusCalls = 0, recordCalls = 0;
   String? clientFileId;
   String? clientRecordId;
+  String? recordUploadJobId;
   int? commonFileId;
   TcBackendUploadMetadata? metadata;
   @override
@@ -865,9 +873,11 @@ class _FakeStages implements TcBackendUploadStages {
     ShootingRecord record,
     int commonFileId, {
     String? clientRecordId,
+    String? uploadJobId,
   }) async {
     recordCalls++;
     this.clientRecordId = clientRecordId;
+    recordUploadJobId = uploadJobId;
     this.commonFileId = commonFileId;
     if (error != null) throw error!;
     return const ObservationRecordResult(
@@ -918,15 +928,18 @@ class _FakeRecordMutations implements TcBackendRecordMutations {
 class _ReplayRecordStages implements TcBackendUploadStages {
   final List<String?> clientRecordIds = [];
   final List<int> commonFileIds = [];
+  final List<String?> uploadJobIds = [];
 
   @override
   Future<ObservationRecordResult> createObservationRecord(
     ShootingRecord record,
     int commonFileId, {
     String? clientRecordId,
+    String? uploadJobId,
   }) async {
     clientRecordIds.add(clientRecordId);
     commonFileIds.add(commonFileId);
+    uploadJobIds.add(uploadJobId);
     if (clientRecordIds.length == 1) {
       throw const TcBackendUploadException(
         BackendUploadErrorType.network,

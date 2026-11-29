@@ -77,30 +77,200 @@ void main() {
       expect(detail.needsLiveRefresh, isFalse);
     });
 
-    test('COMPLETED hydrates WCS and rebuilds an enabled overlay', () async {
+    test('explicit request replaces a cached failure with the detail overlay', () async {
       final overlays = _FakeOverlayService();
+      var detailCalls = 0;
+      var prepares = 0;
       final detail = GalleryDetailViewModel(
         records: [_record(PlateSolveQueueStatus.processing)],
         initialIndex: 0,
         overlayService: overlays,
-        recordRefresher: (record) async => GalleryDetailRefreshResult(
+        beforeLiveRefresh: (_) async { prepares++; },
+        recordRefresher: (record) async {
+          detailCalls++;
+          return GalleryDetailRefreshResult(
+            record: _record(
+              PlateSolveQueueStatus.completed,
+              plateSolve: _wcs(),
+            ),
+            hasPendingNasSync: false,
+          );
+        },
+      );
+
+      await detail.ensureOverlayLoaded('photo-1');
+      expect(
+        detail.overlayFor('photo-1')?.unavailableReason,
+        PhotoOverlayUnavailableReason.noPlateSolve,
+      );
+      detail.toggleOverlayEnabled();
+      await _flushOverlay();
+
+      expect(detail.currentRecord.plateSolve?.success, isTrue);
+      expect(overlays.calls, 2);
+      expect(detailCalls, 1);
+      expect(prepares, 0);
+      expect(detail.overlayFor('photo-1')?.isAvailable, isTrue);
+      await detail.requestOverlayForCurrent();
+      expect(detailCalls, 1);
+      expect(overlays.calls, 2);
+    });
+
+    test('explicit overlay shares the in-flight detail request', () async {
+      final response = Completer<GalleryDetailRefreshResult>();
+      final started = Completer<void>();
+      final overlays = _FakeOverlayService();
+      var calls = 0;
+      var prepares = 0;
+      final detail = GalleryDetailViewModel(
+        records: [_record(PlateSolveQueueStatus.completed)],
+        initialIndex: 0,
+        overlayService: overlays,
+        beforeLiveRefresh: (_) async { prepares++; },
+        recordRefresher: (_) {
+          calls++;
+          started.complete();
+          return response.future;
+        },
+      );
+
+      final live = detail.refreshCurrentRecord();
+      await started.future;
+      final overlay = detail.requestOverlayForCurrent();
+      expect(detail.requestOverlayForCurrent(), same(overlay));
+      expect(detail.isOverlayLoadingFor('photo-1'), isTrue);
+      expect(overlays.calls, 0);
+      expect(calls, 1);
+      expect(prepares, 1);
+      response.complete(GalleryDetailRefreshResult(
+        record: _record(PlateSolveQueueStatus.completed, plateSolve: _wcs()),
+        hasPendingNasSync: false,
+      ));
+      await Future.wait([live, overlay]);
+      expect(detail.overlayFor('photo-1')?.isAvailable, isTrue);
+      expect(detail.isOverlayLoadingFor('photo-1'), isFalse);
+      expect(overlays.calls, 1);
+    });
+
+    test('stale overlay cannot fill the cache after a newer calculation', () async {
+      final overlays = _DelayedFirstOverlayService();
+      final detail = GalleryDetailViewModel(
+        records: [_record(PlateSolveQueueStatus.completed)],
+        initialIndex: 0,
+        overlayService: overlays,
+        recordRefresher: (_) async => GalleryDetailRefreshResult(
+          record: _record(PlateSolveQueueStatus.completed, plateSolve: _wcs()),
+          hasPendingNasSync: false,
+        ),
+      );
+
+      final stale = detail.ensureOverlayLoaded('photo-1');
+      await overlays.started.future;
+      await detail.refreshCurrentRecord();
+      await detail.requestOverlayForCurrent();
+      expect(detail.overlayFor('photo-1')?.isAvailable, isTrue);
+
+      overlays.first.complete(_noPlateSolve);
+      await stale;
+      await detail.requestOverlayForCurrent();
+      expect(detail.overlayFor('photo-1')?.isAvailable, isTrue);
+      expect(overlays.calls, 2);
+    });
+
+    test('swipe does not fetch detail and old overlay cannot update a new page', () async {
+      final overlays = _DelayedFirstOverlayService();
+      var calls = 0;
+      final detail = GalleryDetailViewModel(
+        records: [
+          _record(PlateSolveQueueStatus.completed, plateSolve: _wcs()),
+          _record(PlateSolveQueueStatus.completed, id: 'photo-2'),
+          _record(PlateSolveQueueStatus.completed, id: 'photo-3', plateSolve: _wcs()),
+        ],
+        initialIndex: 0,
+        overlayService: overlays,
+        recordRefresher: (record) async {
+          calls++;
+          return GalleryDetailRefreshResult(record: record, hasPendingNasSync: false);
+        },
+      );
+
+      detail.toggleOverlayEnabled();
+      await overlays.started.future;
+      detail.onPageChanged(1);
+      detail.onPageChanged(2);
+      await _flushOverlay();
+      overlays.first.complete(_noPlateSolve);
+      await _flushOverlay();
+
+      expect(calls, 0);
+      expect(detail.currentRecord.id, 'photo-3');
+      expect(detail.overlayFor('photo-3')?.isAvailable, isTrue);
+      expect(detail.overlayFor('photo-1'), isNull);
+      expect(detail.isOverlayLoadingFor('photo-1'), isFalse);
+    });
+
+    test('explicit refresh after an unsuccessful response still reports noPlateSolve', () async {
+      final detail = GalleryDetailViewModel(
+        records: [_record(PlateSolveQueueStatus.completed)],
+        initialIndex: 0,
+        overlayService: _FakeOverlayService(),
+        recordRefresher: (_) async => GalleryDetailRefreshResult(
           record: _record(
             PlateSolveQueueStatus.completed,
-            plateSolve: _wcs(),
+            plateSolve: PlateSolveResult.success(centerRa: 15),
           ),
           hasPendingNasSync: false,
         ),
       );
 
-      detail.toggleOverlayEnabled();
-      await _flushOverlay();
-      final before = overlays.calls;
-      await detail.refreshCurrentRecord();
-      await _flushOverlay();
+      await detail.requestOverlayForCurrent();
+      expect(detail.overlayFor('photo-1')?.unavailableReason,
+          PhotoOverlayUnavailableReason.noPlateSolve);
+    });
 
-      expect(detail.currentRecord.plateSolve?.success, isTrue);
-      expect(overlays.calls, greaterThan(before));
-      expect(detail.overlayFor('photo-1')?.isAvailable, isTrue);
+    test('disposing the detail discards an outstanding overlay calculation', () async {
+      final overlays = _DelayedFirstOverlayService();
+      final detail = GalleryDetailViewModel(
+        records: [_record(PlateSolveQueueStatus.completed, plateSolve: _wcs())],
+        initialIndex: 0,
+        overlayService: overlays,
+      );
+      final result = detail.requestOverlayForCurrent();
+      await overlays.started.future;
+      detail.dispose();
+      overlays.first.complete(_noPlateSolve);
+      await result;
+      expect(detail.overlayFor('photo-1'), isNull);
+    });
+
+    test('detail response from the previous page cannot start an overlay', () async {
+      final response = Completer<GalleryDetailRefreshResult>();
+      final started = Completer<void>();
+      final overlays = _FakeOverlayService();
+      final detail = GalleryDetailViewModel(
+        records: [
+          _record(PlateSolveQueueStatus.completed),
+          _record(PlateSolveQueueStatus.completed, id: 'photo-2'),
+        ],
+        initialIndex: 0,
+        overlayService: overlays,
+        recordRefresher: (_) {
+          started.complete();
+          return response.future;
+        },
+      );
+      final request = detail.requestOverlayForCurrent();
+      await started.future;
+      detail.onPageChanged(1);
+      response.complete(GalleryDetailRefreshResult(
+        record: _record(PlateSolveQueueStatus.completed, plateSolve: _wcs()),
+        hasPendingNasSync: false,
+      ));
+      await request;
+      expect(detail.currentRecord.id, 'photo-2');
+      expect(detail.currentRecord.plateSolve, isNull);
+      expect(detail.isOverlayLoadingFor('photo-2'), isFalse);
+      expect(overlays.calls, 0);
     });
 
     test('PROCESSING changes to FAILED and stops scheduling', () async {
@@ -285,16 +455,33 @@ class _FakeOverlayService extends PhotoOverlayService {
   @override
   Future<PhotoOverlayResult> buildOverlay(ShootingRecord record) async {
     calls++;
-    if (record.plateSolve?.success != true) {
-      return const PhotoOverlayResult.unavailable(
-        PhotoOverlayUnavailableReason.noPlateSolve,
-      );
+    if (record.galleryOverlayPlateSolve?.hasOverlayCoordinates != true) {
+      return _noPlateSolve;
     }
     return const PhotoOverlayResult(
       imageWidth: 3000,
       imageHeight: 2250,
       objects: [],
     );
+  }
+}
+
+const _noPlateSolve = PhotoOverlayResult.unavailable(
+  PhotoOverlayUnavailableReason.noPlateSolve,
+);
+
+class _DelayedFirstOverlayService extends _FakeOverlayService {
+  final started = Completer<void>();
+  final first = Completer<PhotoOverlayResult>();
+
+  @override
+  Future<PhotoOverlayResult> buildOverlay(ShootingRecord record) {
+    if (!started.isCompleted) {
+      calls++;
+      started.complete();
+      return first.future;
+    }
+    return super.buildOverlay(record);
   }
 }
 

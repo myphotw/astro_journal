@@ -253,6 +253,7 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
         record,
         commonFileId,
         clientRecordId: clientRecordId,
+        uploadJobId: jobId,
       );
       await _outbox.patch(item.operationId, {
         'backend_record_id': created.backendRecordId,

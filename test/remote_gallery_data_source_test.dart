@@ -352,6 +352,64 @@ void main() {
     expect(item.plateSolve?.centerDec, -20.25);
   });
 
+  test('incomplete Gallery result Map falls back to scalars for the same job', () async {
+    final gallery = _astroItemJson()
+      ..['plate_solve_status'] = 'COMPLETED'
+      ..['plate_solve_result'] = {'ra': 83.822, 'dec': -5.391};
+    final paths = <String>[];
+    final source = RemoteGalleryDataSource(
+      baseUrl: 'https://backend.test',
+      client: MockClient((request) async {
+        paths.add(request.url.path);
+        if (request.url.path == '/api/astro/gallery/record-1') {
+          return http.Response(jsonEncode({'data': gallery}), 200);
+        }
+        return http.Response(jsonEncode({
+          'record_id': 'record-1',
+          'file_id': 178,
+          'plate_solve_status': 'COMPLETED',
+          'plate_solve_job_id': 'opaque-job/token=',
+          'plate_solve_result': {
+            'ra': 83.822, 'dec': -5.391, 'field_width': 1.8, 'field_height': 1.2,
+          },
+        }), 200);
+      }),
+    );
+
+    final item = await source.getDetail('record-1');
+    expect(paths, ['/api/astro/gallery/record-1', '/api/astro/records/record-1']);
+    expect(item.plateSolve?.hasOverlayCoordinates, isTrue);
+    expect(item.plateSolve?.wcs, isNull);
+    expect(item.plateSolve?.fovHeight, 1.2);
+  });
+
+  test('fallback must not attach another job result to Gallery detail', () async {
+    final gallery = _astroItemJson()
+      ..['plate_solve_status'] = 'COMPLETED'
+      ..['plate_solve_result'] = <String, dynamic>{};
+    final source = RemoteGalleryDataSource(
+      baseUrl: 'https://backend.test',
+      client: MockClient((request) async {
+        if (request.url.path == '/api/astro/gallery/record-1') {
+          return http.Response(jsonEncode({'data': gallery}), 200);
+        }
+        return http.Response(jsonEncode({
+          'record_id': 'record-1',
+          'file_id': 178,
+          'plate_solve_status': 'COMPLETED',
+          'plate_solve_job_id': 'different-job',
+          'plate_solve_result': {
+            'ra': 1, 'dec': 2, 'field_width': 3, 'field_height': 4,
+          },
+        }), 200);
+      }),
+    );
+
+    final item = await source.getDetail('record-1');
+    expect(item.plateSolveJobId, 'opaque-job/token=');
+    expect(item.plateSolve?.hasOverlayCoordinates, isFalse);
+  });
+
   test(
     'never substitutes record_id or SHA file_id for common_file_id',
     () async {

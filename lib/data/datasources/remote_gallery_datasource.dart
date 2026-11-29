@@ -110,11 +110,16 @@ class RemoteGalleryDataSource implements GalleryRemoteDataSource {
     // by an older ObservationRecord snapshot fetched for identity recovery.
     final needsCommonFileId = _positiveInt(json['common_file_id']) == null;
     final plateSolveStatus = _string(json['plate_solve_status'])?.toUpperCase();
+    final galleryJobId = _string(json['plate_solve_job_id']);
+    final galleryResult = GalleryItem.parsePlateSolveResult(
+      json['plate_solve_result'],
+    );
     final needsPlateSolveStatus = plateSolveStatus == null;
     final needsPlateSolveJobId =
-        plateSolveStatus != null && _string(json['plate_solve_job_id']) == null;
+        plateSolveStatus != null && galleryJobId == null;
     final needsPlateSolveResult =
-        plateSolveStatus == 'COMPLETED' && json['plate_solve_result'] is! Map;
+        plateSolveStatus == 'COMPLETED' &&
+        galleryResult?.hasOverlayCoordinates != true;
     if (needsCommonFileId ||
         needsPlateSolveStatus ||
         needsPlateSolveJobId ||
@@ -145,17 +150,29 @@ class RemoteGalleryDataSource implements GalleryRemoteDataSource {
           if (commonFileId != null) json['common_file_id'] = commonFileId;
         }
         final recordPlateSolveStatus = _string(record['plate_solve_status']);
-        if (needsPlateSolveStatus && recordPlateSolveStatus != null) {
+        final plateSolveJobId = _string(record['plate_solve_job_id']);
+        final sameOrUnknownJob =
+            galleryJobId == null || galleryJobId == plateSolveJobId;
+        if (needsPlateSolveStatus &&
+            sameOrUnknownJob &&
+            recordPlateSolveStatus != null) {
           json['plate_solve_status'] = recordPlateSolveStatus;
         }
-        final plateSolveJobId = _string(record['plate_solve_job_id']);
-        if ((needsPlateSolveStatus || needsPlateSolveJobId) &&
-            plateSolveJobId != null) {
+        if (galleryJobId == null && plateSolveJobId != null) {
           json['plate_solve_job_id'] = plateSolveJobId;
         }
         if ((needsPlateSolveStatus || needsPlateSolveResult) &&
-            record['plate_solve_result'] is Map) {
-          json['plate_solve_result'] = record['plate_solve_result'];
+            galleryResult?.hasOverlayCoordinates != true &&
+            sameOrUnknownJob &&
+            (recordPlateSolveStatus == null ||
+                recordPlateSolveStatus.toUpperCase() == 'COMPLETED')) {
+          final fallback = GalleryItem.parsePlateSolveResult(
+            record['plate_solve_result'],
+          );
+          if (fallback != null &&
+              (fallback.hasOverlayCoordinates || galleryResult == null)) {
+            json['plate_solve_result'] = record['plate_solve_result'];
+          }
         }
       } on RemoteGalleryException catch (error) {
         if (needsCommonFileId) {

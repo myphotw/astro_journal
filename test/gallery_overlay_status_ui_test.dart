@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:astro_journal/data/models/catalog_object.dart';
+import 'package:astro_journal/data/models/plate_solve_queue.dart';
 import 'package:astro_journal/data/models/plate_solve_result.dart';
 import 'package:astro_journal/data/models/shooting_record.dart';
 import 'package:astro_journal/data/repositories/catalog_repository.dart';
@@ -138,6 +139,70 @@ void main() {
     expect(find.text('Overlay 계산 중...'), findsNothing);
     expect(find.text('Overlay 계산 대기 중'), findsNothing);
     expect(find.text('이미지 크기 정보를 확인할 수 없습니다.'), findsOneWidget);
+  });
+
+  testWidgets('list reload preserves detail only for the same completed job', (
+    tester,
+  ) async {
+    final stamp = DateTime.utc(2026, 9, 8);
+    final listRecord = ShootingRecord(
+      id: 'remote:m47',
+      backendRecordId: 'm47',
+      backendFileId: 'photo-file',
+      photoUri: '/missing-m47.jpg',
+      celestialObjectId: 'M47',
+      capturedAt: stamp,
+      createdAt: stamp,
+      plateSolveQueueStatus: PlateSolveQueueStatus.completed,
+      plateSolveJobId: 'job-1',
+    );
+    final solution = PlateSolveResult.success(
+      centerRa: 114.16, centerDec: -14.45, fovWidth: 1.59, fovHeight: 2.82,
+    );
+    final detailed = listRecord.copyWith(plateSolve: solution);
+    final source = _RecordListRepository([listRecord]);
+    final gallery = GalleryViewModel(source, _CatalogRepository(), CatalogSearchService());
+    final detail = GalleryDetailViewModel(records: [detailed], initialIndex: 0);
+    await gallery.load();
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<GalleryViewModel>.value(value: gallery),
+          ChangeNotifierProvider<GalleryDetailViewModel>.value(value: detail),
+        ],
+        child: const MaterialApp(home: GalleryDetailScreen()),
+      ),
+    );
+    await tester.pump();
+
+    source.records[0] = listRecord.copyWith(syncState: 'SYNCED');
+    await gallery.load();
+    await tester.pump();
+    expect(detail.currentRecord.syncState, 'SYNCED');
+    expect(detail.currentRecord.plateSolve, same(solution));
+
+    source.records[0] = listRecord.copyWith(plateSolveJobId: 'job-2');
+    await gallery.load();
+    await tester.pump();
+    expect(detail.currentRecord.plateSolveJobId, 'job-2');
+    expect(detail.currentRecord.plateSolve, isNull);
+
+    final solvedAgain = source.records[0].copyWith(plateSolve: solution);
+    detail.updateRecord(solvedAgain);
+    source.records[0] = solvedAgain.copyWith(
+      plateSolveQueueStatus: PlateSolveQueueStatus.failed,
+      clearPlateSolve: true,
+    );
+    await gallery.load();
+    await tester.pump();
+    expect(detail.currentRecord.plateSolveQueueStatus, PlateSolveQueueStatus.failed);
+    expect(detail.currentRecord.plateSolve, isNull);
+
+    detail.updateRecord(detailed);
+    source.records[0] = listRecord.copyWith(photoUri: '');
+    await gallery.load();
+    await tester.pump();
+    expect(detail.currentRecord.plateSolve, isNull);
   });
 
   testWidgets(

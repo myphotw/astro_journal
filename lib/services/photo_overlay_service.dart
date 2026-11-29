@@ -59,25 +59,17 @@ class PhotoOverlayService {
 
   Future<PhotoOverlayResult> buildOverlay(ShootingRecord record) async {
     try {
-      final plate = record.plateSolve;
-      if (plate == null || !plate.success) {
+      final plate = record.galleryOverlayPlateSolve;
+      if (plate == null || !plate.hasOverlayCoordinates) {
         return const PhotoOverlayResult.unavailable(
           PhotoOverlayUnavailableReason.noPlateSolve,
         );
       }
 
-      final centerRa = plate.centerRa;
-      final centerDec = plate.centerDec;
-      final fovWidth = plate.fovWidth;
-      final fovHeight = plate.fovHeight;
-      if (centerRa == null ||
-          centerDec == null ||
-          fovWidth == null ||
-          fovHeight == null) {
-        return const PhotoOverlayResult.unavailable(
-          PhotoOverlayUnavailableReason.noPlateSolve,
-        );
-      }
+      final centerRa = plate.centerRa!;
+      final centerDec = plate.centerDec!;
+      final fovWidth = plate.fovWidth!;
+      final fovHeight = plate.fovHeight!;
 
       // Plate/EXIF 해상도를 우선 사용 — 파일 decode probe는 비싸므로 최후 수단.
       var imageWidth = plate.imageWidth ?? record.exif?.imageWidth;

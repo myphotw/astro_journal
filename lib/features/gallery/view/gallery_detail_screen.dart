@@ -97,13 +97,15 @@ class GalleryDetailScreen extends StatefulWidget {
             records: photoRecords,
             initialIndex: index,
             overlayService: overlayService,
-            recordRefresher: (current) async {
+            beforeLiveRefresh: (current) async {
               try {
                 await syncCoordinator?.refreshPhoto(current.id);
                 await pullSyncCoordinator?.drain();
               } catch (error, stackTrace) {
                 AppLogger.error('GalleryDetail.LiveRefresh', error, stackTrace);
               }
+            },
+            recordRefresher: (current) async {
               final refreshed = await galleryViewModel.refreshDetailRecord(
                 current,
               );
@@ -197,7 +199,9 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
       return;
     }
     final current = detailVm.currentRecord;
-    final latest = galleryVm.recordForId(current.id);
+    final latest = galleryVm
+        .recordForId(current.id)
+        ?.withGalleryListPlateSolveFrom(current);
     final equipmentChanged =
         latest?.exif?.equipment != current.exif?.equipment ||
         latest?.exif?.equipmentId != current.exif?.equipmentId ||

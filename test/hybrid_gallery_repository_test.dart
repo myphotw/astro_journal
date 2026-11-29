@@ -189,7 +189,9 @@ void main() {
         commonFileId: 178,
         plateSolveStatus: PlateSolveQueueStatus.completed,
         plateSolveJobId: 'job-1',
-        plateSolve: PlateSolveResult.success(centerRa: 83.8, centerDec: -5.4),
+        plateSolve: PlateSolveResult.success(
+          centerRa: 83.8, centerDec: -5.4, fovWidth: 2, fovHeight: 1,
+        ),
       ),
     ], now.subtract(const Duration(minutes: 31)));
     cache.putFullSnapshot(now.subtract(const Duration(minutes: 31)));
@@ -241,6 +243,70 @@ void main() {
       expect(result?.plateSolve?.centerDec, -5.4);
     },
   );
+
+  test('completed detail requires scalars, not a raw or parsed WCS', () async {
+    final incomplete = _item(
+      'cached',
+      commonFileId: 178,
+      plateSolveStatus: PlateSolveQueueStatus.completed,
+      plateSolveJobId: 'job-1',
+      plateSolve: PlateSolveResult.success(centerRa: 1, centerDec: 2, rawWcsJson: '{}'),
+    );
+    cache.entries['astro:gallery:detail:record-cached'] = GalleryCacheEntry(
+      key: 'astro:gallery:detail:record-cached',
+      payloadJson: jsonEncode(incomplete.toJson()),
+      cachedAt: now,
+    );
+    remote.detail = incomplete.copyWith(
+      plateSolve: PlateSolveResult.success(
+        centerRa: 1, centerDec: 2, fovWidth: 2, fovHeight: 1,
+      ),
+    );
+
+    final repo = repository();
+    expect((await repo.getById('record-cached'))?.plateSolve?.hasOverlayCoordinates, isTrue);
+    expect(remote.detailCalls, 1);
+    expect((await repo.getById('record-cached'))?.plateSolve?.wcs, isNull);
+    expect(remote.detailCalls, 1);
+  });
+
+  test('list and detail do not carry a solution across new or failed jobs', () async {
+    for (final (status, jobId) in [
+      (PlateSolveQueueStatus.completed, 'job-2'),
+      (PlateSolveQueueStatus.failed, 'job-1'),
+    ]) {
+      final original = _item(
+        'photo',
+        commonFileId: 178,
+        plateSolveStatus: PlateSolveQueueStatus.completed,
+        plateSolveJobId: 'job-1',
+        plateSolve: PlateSolveResult.success(
+          centerRa: 1, centerDec: 2, fovWidth: 2, fovHeight: 1,
+        ),
+      );
+      final incoming = original.copyWith(
+        plateSolveStatus: status, plateSolveJobId: jobId, clearPlateSolve: true,
+      );
+      final old = now.subtract(const Duration(hours: 1));
+      cache.putItems('astro:gallery:list', [original], old);
+      cache.putFullSnapshot(old);
+      cache.entries['astro:gallery:detail:record-photo'] = GalleryCacheEntry(
+        key: 'astro:gallery:detail:record-photo',
+        payloadJson: jsonEncode(original.toJson()),
+        cachedAt: old,
+      );
+      remote.items = [incoming];
+      remote.detail = incoming;
+
+      final repo = repository();
+      final listed = (await repo.getAll()).single;
+      final detailed = await repo.getById('record-photo', forceRefresh: true);
+      expect(listed.plateSolve, isNull);
+      expect(detailed?.plateSolve, isNull);
+      expect(listed.plateSolveJobId, jobId);
+      expect(detailed?.plateSolveStatus, status);
+    }
+  });
 
   test(
     'fresh detail cache without common file identity is rehydrated',

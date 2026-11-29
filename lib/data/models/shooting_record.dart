@@ -103,6 +103,39 @@ class ShootingRecord {
   PlateSolveStatus get plateSolveStatus =>
       plateSolve?.status ?? PlateSolveStatus.none;
 
+  /// A queue status can be newer than a legacy or cached result body.
+  PlateSolveResult? get galleryOverlayPlateSolve => galleryPlateSolveForJob(
+    status: plateSolveQueueStatus,
+    jobId: plateSolveJobId,
+    result: plateSolve,
+  );
+
+  /// Keep freshly hydrated data when the list omits the body for the same job
+  /// and photo. Use the incoming record for every other field.
+  ShootingRecord withGalleryListPlateSolveFrom(ShootingRecord? previous) {
+    final samePhoto =
+        previous != null &&
+        id == previous.id &&
+        photoUri?.isNotEmpty == true &&
+        previous.photoUri?.isNotEmpty == true &&
+        backendRecordId == previous.backendRecordId &&
+        backendFileId == previous.backendFileId &&
+        (backendFileId != null || photoUri == previous.photoUri) &&
+        (commonFileId == null ||
+            previous.commonFileId == null ||
+            commonFileId == previous.commonFileId);
+    final result = galleryPlateSolveForJob(
+      status: plateSolveQueueStatus,
+      jobId: plateSolveJobId,
+      result: plateSolve,
+      previousJobId: samePhoto ? previous.plateSolveJobId : null,
+      previousResult: samePhoto ? previous.galleryOverlayPlateSolve : null,
+    );
+    return identical(result, plateSolve)
+        ? this
+        : copyWith(plateSolve: result, clearPlateSolve: result == null);
+  }
+
   /// Plate Solve로 얻은 중심 RA (degrees). 미실행/실패 시 null.
   double? get solveRa => plateSolve?.centerRa;
 

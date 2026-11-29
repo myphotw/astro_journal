@@ -64,6 +64,7 @@ abstract class TcBackendUploadStages {
     ShootingRecord record,
     int commonFileId, {
     String? clientRecordId,
+    String? uploadJobId,
   });
 }
 
@@ -158,6 +159,7 @@ class TcBackendUploadService implements TcBackendUploadStages {
     ShootingRecord record,
     int commonFileId, {
     String? clientRecordId,
+    String? uploadJobId,
   }) async {
     final settings = await settingsService.load();
     final base = TcBackendSettings.normalizeBaseUrl(settings.baseUrl);
@@ -172,6 +174,7 @@ class TcBackendUploadService implements TcBackendUploadStages {
       commonFileId,
       record,
       clientRecordId: clientRecordId,
+      uploadJobId: uploadJobId,
     );
     return ObservationRecordResult(
       backendRecordId: result.id,
@@ -234,7 +237,12 @@ class TcBackendUploadService implements TcBackendUploadStages {
       // represented every ObservationRecord-create failure with this type.
       final _RecordResponse created;
       try {
-        created = await _createRecord(baseUrl, commonFileId!, record);
+        created = await _createRecord(
+          baseUrl,
+          commonFileId!,
+          record,
+          uploadJobId: jobId,
+        );
       } on TcBackendUploadException catch (error) {
         return BackendUploadResult(
           attempted: true,
@@ -416,11 +424,13 @@ class TcBackendUploadService implements TcBackendUploadStages {
     int commonFileId,
     ShootingRecord record, {
     String? clientRecordId,
+    String? uploadJobId,
   }) async {
     final payload = observationRecordPayload(
       record,
       commonFileId,
       clientRecordId: clientRecordId,
+      uploadJobId: uploadJobId,
     );
     final request =
         http.Request('POST', Uri.parse('$baseUrl/api/astro/records'))
@@ -446,10 +456,12 @@ class TcBackendUploadService implements TcBackendUploadStages {
     ShootingRecord record,
     int commonFileId, {
     String? clientRecordId,
+    String? uploadJobId,
   }) {
     final legacyEquipmentName = record.exif?.equipment.trim();
     final payload = <String, dynamic>{
       'file_id': commonFileId,
+      if (uploadJobId != null) 'upload_job_id': uploadJobId,
       'catalog_object_id': record.celestialObjectId,
       'captured_at': record.capturedAt.toUtc().toIso8601String(),
       'latitude': record.exif?.lat,

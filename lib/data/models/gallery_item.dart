@@ -84,6 +84,7 @@ class GalleryItem {
     PlateSolveQueueStatus? plateSolveStatus,
     String? plateSolveJobId,
     PlateSolveResult? plateSolve,
+    bool clearPlateSolve = false,
     bool? favorite,
     bool? representative,
     String? memo,
@@ -122,7 +123,7 @@ class GalleryItem {
     commonFileId: commonFileId,
     plateSolveStatus: plateSolveStatus ?? this.plateSolveStatus,
     plateSolveJobId: plateSolveJobId ?? this.plateSolveJobId,
-    plateSolve: plateSolve ?? this.plateSolve,
+    plateSolve: clearPlateSolve ? null : (plateSolve ?? this.plateSolve),
     thumbnailUrl: thumbnailUrl,
     previewUrl: previewUrl,
     originalUrl: originalUrl,
@@ -215,7 +216,7 @@ class GalleryItem {
         json['plate_solve_status'],
       ),
       plateSolveJobId: _string(json['plate_solve_job_id']),
-      plateSolve: _plateSolveResult(json['plate_solve_result']),
+      plateSolve: parsePlateSolveResult(json['plate_solve_result']),
       thumbnailUrl: _requiredString(json, 'thumbnail_url'),
       previewUrl: _requiredString(json, 'preview_url'),
       originalUrl: _requiredString(json, 'original_url'),
@@ -302,7 +303,7 @@ class GalleryItem {
     return text == null ? null : DateTime.tryParse(text)?.toLocal();
   }
 
-  static PlateSolveResult? _plateSolveResult(Object? value) {
+  static PlateSolveResult? parsePlateSolveResult(Object? value) {
     if (value is! Map) return null;
     final json = Map<String, dynamic>.from(value);
     if (json.containsKey('status') || json.containsKey('centerRa')) {
