@@ -139,7 +139,7 @@ class GalleryDetailViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Explicit requests can fill missing detail; page navigation cannot.
+  /// Loads the current photo's overlay, filling missing solve detail if needed.
   Future<void> requestOverlayForCurrent() {
     if (_disposed || _records.isEmpty || overlayService == null) {
       return Future<void>.value();
@@ -179,9 +179,8 @@ class GalleryDetailViewModel extends ChangeNotifier {
 
   /// [recordId] Overlay가 없으면 계산한다.
   ///
-  /// **자동으로 호출하지 말 것** — 스와이프/페이지 빌드에서 돌리면
-  /// Plate Solve·이미지 probe가 메인 isolate를 막아 랙이 난다.
-  /// Overlay ON 또는 사용자가 옵션을 열 때만 호출한다.
+  /// 페이지 빌드나 인접 페이지 프리로드에서는 호출하지 않는다.
+  /// Overlay가 켜진 현재 사진 또는 사용자가 옵션을 연 사진만 계산한다.
   Future<void> ensureOverlayLoaded(String recordId) async {
     final service = overlayService;
     final selection = _selectionGeneration;
@@ -230,9 +229,9 @@ class GalleryDetailViewModel extends ChangeNotifier {
     _invalidateSelection();
     _currentIndex = index;
     notifyListeners();
-    // Overlay가 켜진 경우에만 현재 사진 로드 (인접 페이지 프리로드 안 함)
+    // Overlay가 켜진 경우에만 현재 사진의 누락된 솔빙 상세를 보완한다.
     if (_overlayEnabled) {
-      ensureOverlayLoaded(currentRecord.id);
+      unawaited(requestOverlayForCurrent());
     }
   }
 
@@ -251,6 +250,7 @@ class GalleryDetailViewModel extends ChangeNotifier {
         previous.plateSolveQueueStatus != updated.plateSolveQueueStatus ||
         previous.celestialObjectId != updated.celestialObjectId ||
         previous.photoUri != updated.photoUri ||
+        previous.galleryPreviewUri != updated.galleryPreviewUri ||
         previous.backendRecordId != updated.backendRecordId ||
         previous.backendFileId != updated.backendFileId ||
         previous.commonFileId != updated.commonFileId;

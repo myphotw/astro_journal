@@ -1349,7 +1349,9 @@ class _ViewBody extends StatelessWidget {
             isOverlayLoading: detailVm.isOverlayLoadingFor(record.id),
             overlayState: detailVm,
             overlayRecordId: record.id,
-            overlayEnabled: detailVm.overlayEnabled,
+            overlayEnabled:
+                detailVm.overlayEnabled &&
+                detailVm.currentRecord.id == record.id,
             showTarget: detailVm.showTarget,
             showNearby: detailVm.showNearby,
             onToggleOverlayEnabled: detailVm.toggleOverlayEnabled,
@@ -2214,6 +2216,11 @@ class _PhotoSectionState extends State<_PhotoSection> {
   final TransformationController _transformationController =
       TransformationController();
   bool _isZoomed = false;
+  Object _photoToken = Object();
+  bool _photoFramePainted = false;
+  bool? _pendingPhotoFrame;
+  // A solve update must not rebuild AppFileImage or restart its media request.
+  late AppFileImage? _photo = _buildPhoto();
 
   bool get _hasOverlayControls => widget.onToggleOverlayEnabled != null;
   bool get _hasOverlayData =>
@@ -2223,6 +2230,73 @@ class _PhotoSectionState extends State<_PhotoSection> {
   void initState() {
     super.initState();
     _transformationController.addListener(_handleTransformChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PhotoSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.photoUri == widget.photoUri &&
+        oldWidget.fillViewport == widget.fillViewport) {
+      return;
+    }
+    _photoToken = Object();
+    _photoFramePainted = false;
+    _pendingPhotoFrame = null;
+    _photo = _buildPhoto();
+  }
+
+  AppFileImage? _buildPhoto() {
+    final uri = widget.photoUri;
+    if (uri == null) return null;
+    final fillViewport = widget.fillViewport;
+    final token = _photoToken;
+    return AppFileImage(
+      path: uri,
+      fit: BoxFit.contain,
+      memCacheWidth: fillViewport ? 2048 : 1600,
+      filterQuality: FilterQuality.medium,
+      gaplessPlayback: true,
+      frameBuilder: fillViewport
+          ? (_, child, frame, _) {
+              _updatePhotoFrameAfterPaint(token, frame != null);
+              return child;
+            }
+          : null,
+      errorBuilder: (_, _, _) {
+        _updatePhotoFrameAfterPaint(token, false);
+        return Container(
+          height: fillViewport ? null : 200,
+          color: AppColors.surface,
+          child: const Center(
+            child: Icon(
+              Icons.broken_image_outlined,
+              size: 64,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _updatePhotoFrameAfterPaint(Object token, bool ready) {
+    if (!identical(token, _photoToken) ||
+        (_pendingPhotoFrame ?? _photoFramePainted) == ready) {
+      return;
+    }
+    _pendingPhotoFrame = ready;
+    // Let the image finish its first paint before adding the overlay layer.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !identical(token, _photoToken) ||
+          _pendingPhotoFrame != ready) {
+        return;
+      }
+      _pendingPhotoFrame = null;
+      if (_photoFramePainted != ready) {
+        setState(() => _photoFramePainted = ready);
+      }
+    });
   }
 
   void _handleTransformChanged() {
@@ -2242,7 +2316,8 @@ class _PhotoSectionState extends State<_PhotoSection> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.photoUri == null) {
+    final photo = _photo;
+    if (photo == null) {
       return Container(
         height: widget.fillViewport ? double.infinity : 200,
         color: AppColors.surface,
@@ -2256,34 +2331,10 @@ class _PhotoSectionState extends State<_PhotoSection> {
       );
     }
 
-    final showOverlay = widget.overlayEnabled && _hasOverlayData;
-    final image = showOverlay
-        ? PhotoOverlayView(
-            photoPath: widget.photoUri!,
-            imageWidth: widget.overlay!.imageWidth,
-            imageHeight: widget.overlay!.imageHeight,
-            objects: widget.overlay!.objects,
-            showTarget: widget.showTarget,
-            showNearby: widget.showNearby,
-          )
-        : AppFileImage(
-            path: widget.photoUri!,
-            fit: BoxFit.contain,
-            memCacheWidth: widget.fillViewport ? 2048 : 1600,
-            filterQuality: FilterQuality.medium,
-            gaplessPlayback: true,
-            errorBuilder: (_, _, _) => Container(
-              height: widget.fillViewport ? null : 200,
-              color: AppColors.surface,
-              child: const Center(
-                child: Icon(
-                  Icons.broken_image_outlined,
-                  size: 64,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ),
-          );
+    final overlay =
+        _photoFramePainted && widget.overlayEnabled && _hasOverlayData
+        ? widget.overlay
+        : null;
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -2302,7 +2353,29 @@ class _PhotoSectionState extends State<_PhotoSection> {
                 key: ValueKey('gallery-photo-interactive-${widget.photoUri}'),
                 transformationController: _transformationController,
                 maxScale: 6,
-                child: Center(child: image),
+                child: Center(
+                  child: widget.fillViewport
+                      ? Stack(
+                          children: [
+                            photo,
+                            if (overlay != null &&
+                                overlay.objects.isNotEmpty &&
+                                (widget.showTarget || widget.showNearby))
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: PhotoOverlayView(
+                                    imageWidth: overlay.imageWidth,
+                                    imageHeight: overlay.imageHeight,
+                                    objects: overlay.objects,
+                                    showTarget: widget.showTarget,
+                                    showNearby: widget.showNearby,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        )
+                      : photo,
+                ),
               ),
             ),
             if (_hasOverlayControls)

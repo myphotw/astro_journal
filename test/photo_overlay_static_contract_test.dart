@@ -10,6 +10,7 @@ import 'package:astro_journal/data/repositories/catalog_repository.dart';
 import 'package:astro_journal/features/gallery/widgets/photo_overlay_view.dart';
 import 'package:astro_journal/services/photo_overlay_service.dart';
 import 'package:astro_journal/services/plate_solve/fits_wcs_parser.dart';
+import 'package:astro_journal/shared/widgets/app_file_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -368,11 +369,7 @@ void main() {
         home: SizedBox(
           width: 300,
           height: 200,
-          child: PhotoOverlayView(
-            photoPath: 'https://backend.test/preview.jpg',
-            imageWidth: 1000,
-            imageHeight: 500,
-          ),
+          child: AppFileImage(path: 'https://backend.test/preview.jpg'),
         ),
       ),
     );
@@ -389,11 +386,7 @@ void main() {
         home: SizedBox(
           width: 300,
           height: 200,
-          child: PhotoOverlayView(
-            photoPath: r'C:\photos\m42.jpg',
-            imageWidth: 1000,
-            imageHeight: 500,
-          ),
+          child: AppFileImage(path: r'C:\photos\m42.jpg'),
         ),
       ),
     );

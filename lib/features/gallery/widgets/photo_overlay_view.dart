@@ -2,9 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_colors.dart';
 import '../../../data/models/photo_overlay_object.dart';
-import '../../../shared/widgets/app_file_image.dart';
 
 @visibleForTesting
 Rect photoOverlayContainRect({required Size viewport, required Size source}) {
@@ -52,14 +50,10 @@ photoOverlayRenderGeometry(
   );
 }
 
-/// 사진 위에 Catalog 천체 Overlay(Marker + Label)를 그리는 위젯.
-///
-/// 표시는 [BoxFit.contain]과 동일하게
-/// source → display 스케일을 맞춘 뒤 그 위에 Overlay를 올린다.
+/// Paints overlay markers in the bounds of the independently rendered photo.
 class PhotoOverlayView extends StatelessWidget {
   const PhotoOverlayView({
     super.key,
-    required this.photoPath,
     required this.imageWidth,
     required this.imageHeight,
     this.objects = const [],
@@ -67,7 +61,6 @@ class PhotoOverlayView extends StatelessWidget {
     this.showNearby = true,
   });
 
-  final String photoPath;
   final int imageWidth;
   final int imageHeight;
   final List<PhotoOverlayObject> objects;
@@ -75,69 +68,15 @@ class PhotoOverlayView extends StatelessWidget {
   final bool showNearby;
 
   @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final srcW = imageWidth > 0 ? imageWidth.toDouble() : 1.0;
-        final srcH = imageHeight > 0 ? imageHeight.toDouble() : 1.0;
-        final maxW = constraints.maxWidth;
-        final maxH = constraints.maxHeight.isFinite
-            ? constraints.maxHeight
-            : maxW * srcH / srcW;
-
-        // BoxFit.contain
-        final imageRect = photoOverlayContainRect(
-          viewport: Size(maxW, maxH),
-          source: Size(srcW, srcH),
-        );
-        final dispW = imageRect.width;
-        final dispH = imageRect.height;
-
-        return SizedBox(
-          width: maxW,
-          height: maxH.isFinite ? maxH : dispH,
-          child: Center(
-            child: SizedBox(
-              width: dispW,
-              height: dispH,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  AppFileImage(
-                    path: photoPath,
-                    fit: BoxFit.fill,
-                    memCacheWidth: 1600,
-                    filterQuality: FilterQuality.medium,
-                    gaplessPlayback: true,
-                    errorBuilder: (_, _, _) => Container(
-                      color: AppColors.surface,
-                      child: const Center(
-                        child: Icon(
-                          Icons.broken_image_outlined,
-                          size: 64,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (objects.isNotEmpty && (showTarget || showNearby))
-                    CustomPaint(
-                      painter: _PhotoOverlayPainter(
-                        objects: objects,
-                        imageWidth: imageWidth,
-                        imageHeight: imageHeight,
-                        showTarget: showTarget,
-                        showNearby: showNearby,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _PhotoOverlayPainter(
+      objects: objects,
+      imageWidth: imageWidth,
+      imageHeight: imageHeight,
+      showTarget: showTarget,
+      showNearby: showNearby,
+    ),
+  );
 }
 
 class _PhotoOverlayPainter extends CustomPainter {
@@ -163,7 +102,7 @@ class _PhotoOverlayPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (imageWidth <= 0 || imageHeight <= 0) return;
-    // source → display (SizedBox가 contain 결과이므로 scaleX≈scaleY)
+    // The photo supplies the painted bounds; the solve result supplies the grid.
     final scaleX = size.width / imageWidth;
     final scaleY = size.height / imageHeight;
     final scale = (scaleX + scaleY) / 2;

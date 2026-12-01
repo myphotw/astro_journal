@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:astro_journal/data/models/catalog_object.dart';
+import 'package:astro_journal/data/models/photo_overlay_object.dart';
 import 'package:astro_journal/data/models/plate_solve_queue.dart';
 import 'package:astro_journal/data/models/plate_solve_result.dart';
 import 'package:astro_journal/data/models/shooting_record.dart';
@@ -205,16 +207,178 @@ void main() {
     expect(detail.currentRecord.plateSolve, isNull);
   });
 
+  testWidgets('a slide renders the photo while solve detail is pending', (
+    tester,
+  ) async {
+    const firstUri = 'https://backend.test/slide-first.jpg';
+    const previewUri = 'https://backend.test/slide-preview.jpg';
+    const replacementUri = 'https://backend.test/slide-replacement.jpg';
+    const failedUri = 'https://backend.test/slide-failed.jpg';
+    final stamp = DateTime.utc(2026, 9, 10);
+    final first = ShootingRecord(
+      id: 'slide-first',
+      celestialObjectId: 'M31',
+      capturedAt: stamp,
+      createdAt: stamp,
+      photoUri: firstUri,
+    );
+    final second = ShootingRecord(
+      id: 'slide-second',
+      celestialObjectId: 'M42',
+      capturedAt: stamp,
+      createdAt: stamp,
+      photoUri: previewUri,
+      previewUrl: previewUri,
+    );
+    final records = [first, second];
+    final firstFrame = await _holdPreviewFrame(firstUri);
+    final previewFrame = await _holdPreviewFrame(previewUri);
+    final replacementFrame = await _holdPreviewFrame(replacementUri);
+    final failedFrame = await _holdPreviewFrame(failedUri);
+
+    final secondDetail = Completer<GalleryDetailRefreshResult>();
+    var secondRequests = 0;
+    final detail = GalleryDetailViewModel(
+      records: records,
+      initialIndex: 0,
+      overlayService: _ImmediateOverlayService(),
+      recordRefresher: (record) async {
+        if (record.id == second.id) {
+          secondRequests++;
+          return secondDetail.future;
+        }
+        return GalleryDetailRefreshResult(
+          record: record,
+          hasPendingNasSync: false,
+        );
+      },
+    );
+    final gallery = GalleryViewModel(
+      _RecordListRepository(records),
+      _CatalogRepository(),
+      CatalogSearchService(),
+    );
+    await gallery.load();
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<GalleryViewModel>.value(value: gallery),
+          ChangeNotifierProvider<GalleryDetailViewModel>.value(value: detail),
+        ],
+        child: const MaterialApp(home: GalleryDetailScreen()),
+      ),
+    );
+    await tester.pump();
+    detail.toggleOverlayEnabled();
+    await tester.pump();
+
+    final pages = find.byKey(const Key('gallery-detail-page-view'));
+    tester.widget<PageView>(pages).controller!.jumpToPage(1);
+    await tester.pump();
+    await tester.pump();
+    expect(detail.currentRecord.id, second.id);
+    expect(secondRequests, 1);
+    expect(secondDetail.isCompleted, isFalse);
+
+    Finder viewer(String uri) => find.byKey(
+      ValueKey('gallery-photo-interactive-$uri'),
+    );
+    Finder imageFor(String uri) => find.descendant(
+      of: viewer(uri),
+      matching: find.byType(RawImage),
+    );
+    Finder overlayFor(String uri) => find.descendant(
+      of: viewer(uri),
+      matching: find.byType(PhotoOverlayView),
+    );
+    final image = imageFor(previewUri);
+    final painter = overlayFor(previewUri);
+    firstFrame.complete(_previewFrame());
+    await tester.idle();
+    await tester.pump();
+    expect(tester.widget<RawImage>(image).image, isNull);
+    expect(painter, findsNothing);
+
+    previewFrame.complete(_previewFrame());
+    await tester.idle();
+    await tester.pump();
+    final decoded = tester.widget<RawImage>(image).image;
+    final imageElement = tester.element(image);
+    final imageRect = tester.getRect(image);
+    expect(decoded, isNotNull);
+    expect(painter, findsNothing);
+
+    final solved = second.copyWith(
+      plateSolve: PlateSolveResult.success(
+        centerRa: 83.8,
+        centerDec: -5.4,
+        fovWidth: 2,
+        fovHeight: 1,
+      ),
+    );
+    secondDetail.complete(
+      GalleryDetailRefreshResult(
+        record: solved,
+        hasPendingNasSync: false,
+      ),
+    );
+    await tester.idle();
+    await tester.pump(const Duration(milliseconds: 1));
+
+    expect(painter, findsOneWidget);
+    expect(tester.element(image), same(imageElement));
+    expect(tester.widget<RawImage>(image).image, same(decoded));
+    expect(tester.getRect(image), imageRect);
+    expect(tester.getRect(painter), imageRect);
+
+    detail.updateRecord(solved.copyWith(previewUrl: replacementUri));
+    expect(detail.overlayFor(second.id), isNull);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(detail.overlayFor(second.id)?.isAvailable, isTrue);
+    expect(overlayFor(replacementUri), findsNothing);
+
+    replacementFrame.complete(_previewFrame());
+    await tester.idle();
+    await tester.pump();
+    expect(tester.widget<RawImage>(imageFor(replacementUri)).image, isNotNull);
+    expect(overlayFor(replacementUri), findsNothing);
+    await tester.pump();
+    expect(overlayFor(replacementUri), findsOneWidget);
+
+    detail.updateRecord(solved.copyWith(previewUrl: failedUri));
+    await tester.pump();
+    failedFrame.completeError(StateError('Preview unavailable'));
+    await tester.idle();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(
+      find.descendant(
+        of: viewer(failedUri),
+        matching: find.byIcon(Icons.broken_image_outlined),
+      ),
+      findsOneWidget,
+    );
+    expect(overlayFor(failedUri), findsNothing);
+
+    detail.updateRecord(solved);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(tester.widget<RawImage>(image).image, isNotNull);
+    await tester.pump();
+    expect(painter, findsOneWidget);
+  });
+
   testWidgets(
     'zoomed photo owns pan gestures and restores page swipe at base scale',
     (tester) async {
+      const uri = 'https://backend.test/gesture-one.jpg';
+      final frame = await _holdPreviewFrame(uri);
+      frame.complete(_previewFrame());
       final records = [
         ShootingRecord(
           id: 'gesture-one',
           celestialObjectId: 'M31',
           capturedAt: DateTime.utc(2026, 9, 10),
           createdAt: DateTime.utc(2026, 9, 10),
-          photoUri: '/missing-gesture-one.jpg',
+          photoUri: uri,
           plateSolve: PlateSolveResult.success(
             centerRa: 10.68,
             centerDec: 41.27,
@@ -257,9 +421,7 @@ void main() {
 
       final pageViewFinder = find.byKey(const Key('gallery-detail-page-view'));
       final viewerFinder = find.byKey(
-        const ValueKey<String>(
-          'gallery-photo-interactive-/missing-gesture-one.jpg',
-        ),
+        const ValueKey('gallery-photo-interactive-$uri'),
       );
 
       PageView pageView() => tester.widget<PageView>(pageViewFinder);
@@ -292,13 +454,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
 
-      expect(
-        find.descendant(
-          of: viewerFinder,
-          matching: find.byType(PhotoOverlayView),
-        ),
-        findsOneWidget,
+      final viewer = tester.widget<PhotoOverlayView>(
+        find.descendant(of: viewerFinder, matching: find.byType(PhotoOverlayView)),
       );
+      expect(viewer.imageWidth, 1080);
+      expect(viewer.imageHeight, 1920);
 
       controller().value = zoomed;
       await tester.pump();
@@ -318,6 +478,27 @@ void main() {
       expect(detail.currentIndex, 1);
     },
   );
+}
+
+Future<Completer<ImageInfo>> _holdPreviewFrame(String uri) async {
+  final frame = Completer<ImageInfo>();
+  final cache = PaintingBinding.instance.imageCache;
+  final key = await ResizeImage(
+    NetworkImage(uri),
+    width: 2048,
+  ).obtainKey(ImageConfiguration.empty);
+  cache.putIfAbsent(key, () => OneFrameImageStreamCompleter(frame.future));
+  addTearDown(() => cache.evict(key));
+  return frame;
+}
+
+ImageInfo _previewFrame() {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder).drawColor(Colors.white, BlendMode.src);
+  final picture = recorder.endRecording();
+  final image = picture.toImageSync(20, 10);
+  picture.dispose();
+  return ImageInfo(image: image);
 }
 
 class _ControlledOverlayService extends PhotoOverlayService {
@@ -340,10 +521,24 @@ class _ImmediateOverlayService extends PhotoOverlayService {
 
   @override
   Future<PhotoOverlayResult> buildOverlay(ShootingRecord record) async {
-    return const PhotoOverlayResult(
+    return PhotoOverlayResult(
       imageWidth: 1080,
       imageHeight: 1920,
-      objects: [],
+      objects: [
+        PhotoOverlayObject(
+          id: record.celestialObjectId,
+          photoId: record.id,
+          catalogId: record.celestialObjectId,
+          name: record.celestialObjectId,
+          commonName: '',
+          objectType: 'Nebula',
+          ra: 83.8,
+          dec: -5.4,
+          pixelX: 540,
+          pixelY: 960,
+          isTarget: true,
+        ),
+      ],
     );
   }
 }

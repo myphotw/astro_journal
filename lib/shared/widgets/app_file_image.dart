@@ -26,6 +26,7 @@ class AppFileImage extends StatelessWidget {
     this.memCacheHeight,
     this.filterQuality = FilterQuality.low,
     this.gaplessPlayback = true,
+    this.frameBuilder,
     this.errorBuilder,
     this.memoryImage,
   });
@@ -59,6 +60,7 @@ class AppFileImage extends StatelessWidget {
   final int? memCacheHeight;
   final FilterQuality filterQuality;
   final bool gaplessPlayback;
+  final ImageFrameBuilder? frameBuilder;
   final ImageErrorWidgetBuilder? errorBuilder;
 
   /// 등록 세션 등에서 미리 로드한 [MemoryImage]. 있으면 파일 I/O·재디코드 방지.
@@ -145,6 +147,7 @@ class AppFileImage extends StatelessWidget {
           fit: fit,
           filterQuality: filterQuality,
           gaplessPlayback: gaplessPlayback,
+          frameBuilder: frameBuilder,
           errorBuilder: errorBuilder,
         ),
       );
@@ -198,6 +201,7 @@ class AppFileImage extends StatelessWidget {
     cacheHeight: cacheHeight,
     filterQuality: filterQuality,
     gaplessPlayback: gaplessPlayback,
+    frameBuilder: frameBuilder,
     errorBuilder: errorBuilder,
   );
 
@@ -210,6 +214,7 @@ class AppFileImage extends StatelessWidget {
     cacheHeight: cacheHeight,
     filterQuality: filterQuality,
     gaplessPlayback: gaplessPlayback,
+    frameBuilder: frameBuilder,
     errorBuilder: errorBuilder,
   );
 }

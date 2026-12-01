@@ -177,9 +177,11 @@ void main() {
       expect(overlays.calls, 2);
     });
 
-    test('swipe does not fetch detail and old overlay cannot update a new page', () async {
+    test('swipe hydrates missing detail and ignores late results', () async {
       final overlays = _DelayedFirstOverlayService();
-      var calls = 0;
+      final detailStarted = Completer<void>();
+      final response = Completer<GalleryDetailRefreshResult>();
+      final requestedIds = <String>[];
       final detail = GalleryDetailViewModel(
         records: [
           _record(PlateSolveQueueStatus.completed, plateSolve: _wcs()),
@@ -188,25 +190,46 @@ void main() {
         ],
         initialIndex: 0,
         overlayService: overlays,
-        recordRefresher: (record) async {
-          calls++;
-          return GalleryDetailRefreshResult(record: record, hasPendingNasSync: false);
+        recordRefresher: (record) {
+          requestedIds.add(record.id);
+          if (!detailStarted.isCompleted) detailStarted.complete();
+          return response.future;
         },
       );
 
       detail.toggleOverlayEnabled();
       await overlays.started.future;
       detail.onPageChanged(1);
+      await detailStarted.future;
+      expect(detail.isOverlayLoadingFor('photo-2'), isTrue);
+
       detail.onPageChanged(2);
       await _flushOverlay();
+      response.complete(
+        GalleryDetailRefreshResult(
+          record: _record(
+            PlateSolveQueueStatus.completed,
+            id: 'photo-2',
+            plateSolve: _wcs(),
+          ),
+          hasPendingNasSync: false,
+        ),
+      );
       overlays.first.complete(_noPlateSolve);
       await _flushOverlay();
 
-      expect(calls, 0);
+      expect(requestedIds, ['photo-2']);
       expect(detail.currentRecord.id, 'photo-3');
       expect(detail.overlayFor('photo-3')?.isAvailable, isTrue);
+      expect(detail.records[1].plateSolve, isNull);
+      expect(detail.overlayFor('photo-2'), isNull);
       expect(detail.overlayFor('photo-1'), isNull);
       expect(detail.isOverlayLoadingFor('photo-1'), isFalse);
+
+      detail.onPageChanged(1);
+      await _flushOverlay();
+      expect(requestedIds, ['photo-2', 'photo-2']);
+      expect(detail.overlayFor('photo-2')?.isAvailable, isTrue);
     });
 
     test('explicit refresh after an unsuccessful response still reports noPlateSolve', () async {
