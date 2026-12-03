@@ -32,7 +32,7 @@ class SyncOutboxRepositoryImpl
       where:
           "state IN ('QUEUED','UPLOADING','PROCESSING','RECORD_CREATING') OR (state='FAILED' AND (next_retry_at IS NULL OR next_retry_at <= ?))",
       whereArgs: [now],
-      orderBy: 'created_at ASC',
+      orderBy: 'created_at ASC, id ASC',
     );
     return rows.map(SyncOutboxItem.fromMap).toList();
   }
@@ -135,7 +135,8 @@ class SyncOutboxRepositoryImpl
       'next_retry_at': null,
       'last_error': null,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }, where: "state='FAILED'");
+    }, where: "state='FAILED' AND (operation_type != 'FILTER_MUTATION' "
+        "OR COALESCE(last_error, '') NOT LIKE 'filter_review|%')");
   }
 
   @override

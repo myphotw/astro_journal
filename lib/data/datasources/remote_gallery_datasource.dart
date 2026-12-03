@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import '../models/capture_filters_field.dart';
 import '../models/gallery_item.dart';
 import '../../services/app_logger.dart';
 import '../../services/tc_backend_auth_service.dart';
@@ -135,6 +136,15 @@ class RemoteGalleryDataSource implements GalleryRemoteDataSource {
         final record = _object(
           await _get('/api/astro/records/${Uri.encodeComponent(recordId)}'),
         );
+        // Enrich an absent field only from the same record revision.
+        final recordFilters = CaptureFiltersField.fromMap(record);
+        if (!json.containsKey(CaptureFiltersField.key) &&
+            recordFilters.isPresent &&
+            (record['record_id'] ?? record['id']) == json['record_id'] &&
+            record['revision'] != null &&
+            record['revision'] == json['revision']) {
+          json[CaptureFiltersField.key] = recordFilters.toWire();
+        }
         if (needsCommonFileId) {
           final hasFileId = record.containsKey('file_id');
           final rawFileId = record['file_id'];

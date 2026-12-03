@@ -2,7 +2,7 @@ class DatabaseConstants {
   DatabaseConstants._();
 
   static const String databaseName = 'astro_journal.db';
-  static const int databaseVersion = 36;
+  static const int databaseVersion = 37;
 
   /// 대표 천체 표시 우선순위 기본값 (미분류).
   static const int defaultDisplayPriority = 9999;
@@ -34,6 +34,7 @@ class DatabaseConstants {
       'observation_site_sync_outbox';
   static const String tablePhotoObjects = 'photo_objects';
   static const String tableSyncOutbox = 'sync_outbox';
+  static const String tableFilterResources = 'astro_filter_resources';
   static const String tableGalleryCache = 'gallery_cache';
 
   static const String colId = 'id';

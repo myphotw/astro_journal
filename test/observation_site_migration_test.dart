@@ -61,7 +61,7 @@ void main() {
     );
     expect(await db.query(DatabaseConstants.tableEquipment), hasLength(1));
     expect(await db.query(DatabaseConstants.tableEyepieces), hasLength(1));
-    expect(DatabaseConstants.databaseVersion, 36);
+    expect(DatabaseConstants.databaseVersion, 37);
   });
 
   test('fresh v36 schema contains site and equipment sync tables', () async {

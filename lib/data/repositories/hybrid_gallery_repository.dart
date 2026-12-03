@@ -5,6 +5,7 @@ import '../../services/app_logger.dart';
 import '../../services/tc_backend_settings_service.dart';
 import '../datasources/gallery_cache_local_datasource.dart';
 import '../datasources/remote_gallery_datasource.dart';
+import '../models/capture_filters_field.dart';
 import '../models/gallery_item.dart';
 import '../models/tc_backend_change.dart';
 import '../models/plate_solve_queue.dart';
@@ -673,6 +674,11 @@ class HybridGalleryRepository
     updateIntegrationSeconds: fields.containsKey('integration_seconds'),
     address: fields['address'] as String?,
     updateAddress: fields.containsKey('address'),
+    captureFilters: CaptureFiltersField.fromMap(fields).isPresent
+        ? CaptureFiltersField.fromMap(fields)
+        : null,
+    captureFiltersPreviouslyConfirmed: item.captureFiltersPreviouslyConfirmed ||
+        CaptureFiltersField.fromMap(fields).value != null,
     syncState: revision == null ? 'QUEUED' : 'SYNCED',
   );
 
@@ -709,6 +715,13 @@ class HybridGalleryRepository
       ),
     );
     return item.copyWith(
+      captureFilters: prior != null &&
+              prior.captureFilters.isPresent &&
+              (!item.captureFilters.isPresent || prior.revision > item.revision)
+          ? prior.captureFilters
+          : item.captureFilters,
+      captureFiltersPreviouslyConfirmed: item.captureFiltersPreviouslyConfirmed ||
+          (prior?.captureFiltersPreviouslyConfirmed ?? false),
       plateSolveStatus: status,
       // An explicit status without a job ID does not identify the old job.
       plateSolveJobId: item.plateSolveJobId ??

@@ -9,6 +9,7 @@ import '../core/constants/analysis_status.dart';
 
 import '../core/constants/detect_method.dart';
 
+import '../data/models/capture_filter_snapshot.dart';
 import '../data/models/exif_info.dart';
 import 'photo_capture_location.dart';
 
@@ -20,6 +21,7 @@ import '../data/models/seestar_metadata.dart';
 
 import '../data/models/shooting_record.dart';
 import '../data/models/backend_upload_result.dart';
+import '../data/models/capture_filters_field.dart';
 import '../data/models/catalog_object.dart';
 import '../data/models/sync_outbox_item.dart';
 
@@ -439,6 +441,9 @@ class PhotoRegistrationService {
           'memo': record.memo,
           'favorite': record.isFavorite,
           'representative': record.isRepresentative,
+          if (record.exif?.captureFilters case final filters?)
+            CaptureFiltersField.key:
+                CaptureFiltersField.present(filters).toWire(),
           ...uploadMetadata.toFields(),
         },
       );
@@ -452,7 +457,11 @@ class PhotoRegistrationService {
       if (uploadService != null) {
         unawaited(
           uploadService
-              .uploadRecord(record, metadata: uploadMetadata)
+              .uploadRecord(
+                record,
+                metadata: uploadMetadata,
+                includeCaptureFilters: true,
+              )
               .then((result) => _lastBackendUploadResult = result),
         );
       }
@@ -577,6 +586,11 @@ class PhotoRegistrationService {
           ? confirmed.singleExpSec
           : payload.exifInfo.singleExpSec,
 
+      // Missing is the legacy/unedited path; an explicit list, even empty,
+      // must not fall back to a filter name imported from the image.
+      clearFilter: confirmed.captureFilters != null,
+      captureFilters: confirmed.captureFilters,
+      clearCaptureFilters: confirmed.captureFilters == null,
       filter: confirmed.filter?.isNotEmpty == true
           ? confirmed.filter
           : payload.exifInfo.filter,
@@ -810,6 +824,7 @@ class ConfirmedMetadata {
     this.totalExpSec,
 
     this.filter,
+    this.captureFilters,
 
     this.iso,
 
@@ -845,6 +860,9 @@ class ConfirmedMetadata {
   final String? totalExpSec;
 
   final String? filter;
+
+  /// Null leaves legacy text untouched; an empty list confirms no filter.
+  final List<CaptureFilterSnapshot>? captureFilters;
 
   final String? iso;
 

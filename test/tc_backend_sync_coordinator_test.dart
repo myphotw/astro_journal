@@ -7,6 +7,8 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:astro_journal/data/models/backend_upload_result.dart';
+import 'package:astro_journal/data/models/capture_filters_field.dart';
+import 'package:astro_journal/data/models/exif_info.dart';
 import 'package:astro_journal/data/models/shooting_record.dart';
 import 'package:astro_journal/data/models/sync_outbox_item.dart';
 import 'package:astro_journal/data/repositories/shooting_record_repository.dart';
@@ -82,6 +84,97 @@ void main() {
 
     expect(restored.payload['common_file_id'], 178);
     expect(restored.payload['common_file_id'], isA<int>());
+  });
+
+  const savedFilters = [
+    {
+      'source': 'external',
+      'filterId': '12345678-1234-1234-1234-123456789abc',
+      'filterType': 'Hα/OIII',
+      'productNameSnapshot': 'Original',
+    },
+  ];
+
+  test('new durable CREATE sends captured values; legacy Outbox never exports local filters', () async {
+    final posted = <Map<String, dynamic>>[];
+    final upload = TcBackendUploadService(
+      settingsService: settings,
+      client: MockClient((request) async {
+        posted.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response('{"record_id":"already-created","revision":2}', 201);
+      }),
+    );
+    final local = record.copyWith(exif: ExifInfo.placeholder(filename: 'photo.jpg').copyWith(
+      captureFilters: CaptureFiltersField.fromMap({'capture_filters': savedFilters}).value,
+    ));
+    final newOutbox = _FakeOutbox(item(fileId: 'file', payload: const {
+      'common_file_id': 178,
+      'capture_filters': [],
+    }));
+    final legacyOutbox = _FakeOutbox(item(fileId: 'file', payload: const {'common_file_id': 178}));
+    for (final outbox in [newOutbox, legacyOutbox]) {
+      await TcBackendSyncCoordinator(outbox, _FakeRecords(local), settings, upload).drain();
+      expect(outbox.synced, isTrue);
+      expect(outbox.item.backendRecordId, 'already-created');
+      expect(outbox.item.payload['revision'], 2);
+    }
+    expect(posted.first['capture_filters'], isEmpty);
+    expect(posted.last.containsKey('capture_filters'), isFalse);
+    expect(newOutbox.item.captureFiltersConfirmed, isFalse);
+    expect(legacyOutbox.item.captureFiltersConfirmed, isNull);
+    expect(local.exif!.captureFilters, hasLength(1));
+  });
+
+  test('filter PATCH uses its revision and requires a matching canonical echo', () async {
+    for (final value in <Object?>[savedFilters, const [], null]) {
+      final outbox = _FakeOutbox(mutationItem(
+        SyncOperationType.recordPatch,
+        payload: {'revision': 3, 'capture_filters': value},
+      ));
+      final mutations = _FakeRecordMutations(canonicalFields: {'capture_filters': value});
+      await TcBackendSyncCoordinator(
+        outbox, _FakeRecords(record), settings, _FakeStages(), recordService: mutations,
+      ).drain();
+      expect(mutations.lastRevision, 3);
+      expect(mutations.lastFields, {'capture_filters': value});
+      expect(outbox.item.payload['revision'], 4);
+      expect(outbox.item.captureFiltersConfirmed, isTrue);
+      expect(outbox.synced, isTrue);
+    }
+    final ignored = _FakeOutbox(mutationItem(
+      SyncOperationType.recordPatch,
+      payload: const {'revision': 3, 'capture_filters': savedFilters},
+    ));
+    await TcBackendSyncCoordinator(
+      ignored, _FakeRecords(record), settings, _FakeStages(),
+      recordService: _FakeRecordMutations(canonicalFields: const {}),
+    ).drain();
+    expect(ignored.synced, isFalse);
+    expect(ignored.lastState, SyncOutboxState.failed);
+    expect(ignored.item.captureFiltersConfirmed, isFalse);
+    expect(ignored.item.payload['revision'], 3);
+  });
+
+  test('409 preserves filter intent and submitted revision without force replay', () async {
+    final outbox = _FakeOutbox(mutationItem(
+      SyncOperationType.recordPatch,
+      payload: const {'revision': 3, 'capture_filters': savedFilters},
+    ));
+    final mutations = _FakeRecordMutations(
+      error: const TcBackendRecordException(
+        BackendUploadErrorType.http409, 'revision conflict', currentRevision: 6,
+      ),
+    );
+    final coordinator = TcBackendSyncCoordinator(
+      outbox, _FakeRecords(record), settings, _FakeStages(), recordService: mutations,
+    );
+    await coordinator.drain();
+    await coordinator.drain();
+    expect(mutations.patchCalls, 1);
+    expect(outbox.item.payload['revision'], 3);
+    expect(outbox.item.payload['capture_filters'], savedFilters);
+    expect(outbox.item.payload['current_revision'], 6);
+    expect(outbox.synced, isFalse);
   });
 
   test('resumes from upload_job_id without retransmitting upload', () async {
@@ -888,9 +981,10 @@ class _FakeStages implements TcBackendUploadStages {
 }
 
 class _FakeRecordMutations implements TcBackendRecordMutations {
-  _FakeRecordMutations({this.error});
+  _FakeRecordMutations({this.error, this.canonicalFields = const {'favorite': true}});
 
   final TcBackendRecordException? error;
+  final Map<String, Object?> canonicalFields;
   int patchCalls = 0;
   int deleteCalls = 0;
   int? lastRevision;
@@ -906,10 +1000,10 @@ class _FakeRecordMutations implements TcBackendRecordMutations {
     lastRevision = revision;
     lastFields = partialFields;
     if (error != null) throw error!;
-    return const TcBackendRecordPatchResult(
+    return TcBackendRecordPatchResult(
       recordId: 'remote-record',
       revision: 4,
-      canonicalFields: {'favorite': true},
+      canonicalFields: canonicalFields,
     );
   }
 

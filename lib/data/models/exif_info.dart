@@ -1,3 +1,5 @@
+import 'capture_filter_snapshot.dart';
+
 class ExifInfo {
   const ExifInfo({
     required this.filename,
@@ -24,6 +26,7 @@ class ExifInfo {
     this.stackNum,
     this.singleExpSec,
     this.filter,
+    this.captureFilters,
     this.imageWidth,
     this.imageHeight,
     this.ownerNameJson,
@@ -95,6 +98,9 @@ class ExifInfo {
 
   /// 필터 (예: "LP", "LRGB", "None").
   final String? filter;
+
+  /// Missing for legacy/unconfirmed captures; empty for explicit filter non-use.
+  final List<CaptureFilterSnapshot>? captureFilters;
 
   /// 이미지 너비 (픽셀).
   final int? imageWidth;
@@ -172,6 +178,8 @@ class ExifInfo {
       'stackNum': stackNum,
       'singleExpSec': singleExpSec,
       'filter': filter,
+      if (captureFilters != null)
+        'captureFilters': captureFilters!.map((item) => item.toJson()).toList(),
       'imageWidth': imageWidth,
       'imageHeight': imageHeight,
       'ownerNameJson': ownerNameJson,
@@ -209,6 +217,7 @@ class ExifInfo {
       stackNum: (json['stackNum'] as num?)?.toInt(),
       singleExpSec: json['singleExpSec'] as String?,
       filter: json['filter'] as String?,
+      captureFilters: CaptureFilterSnapshot.decodeList(json['captureFilters']),
       imageWidth: (json['imageWidth'] as num?)?.toInt(),
       imageHeight: (json['imageHeight'] as num?)?.toInt(),
       ownerNameJson: json['ownerNameJson'] as String?,
@@ -252,6 +261,9 @@ class ExifInfo {
     int? stackNum,
     String? singleExpSec,
     String? filter,
+    bool clearFilter = false,
+    List<CaptureFilterSnapshot>? captureFilters,
+    bool clearCaptureFilters = false,
     int? imageWidth,
     int? imageHeight,
     String? ownerNameJson,
@@ -291,7 +303,8 @@ class ExifInfo {
       addressIsCanonical: addressIsCanonical ?? this.addressIsCanonical,
       stackNum: stackNum ?? this.stackNum,
       singleExpSec: singleExpSec ?? this.singleExpSec,
-      filter: filter ?? this.filter,
+      filter: clearFilter ? null : (filter ?? this.filter),
+      captureFilters: clearCaptureFilters ? null : (captureFilters ?? this.captureFilters),
       imageWidth: imageWidth ?? this.imageWidth,
       imageHeight: imageHeight ?? this.imageHeight,
       ownerNameJson: ownerNameJson ?? this.ownerNameJson,

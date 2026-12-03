@@ -1,14 +1,21 @@
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 
 import '../../core/constants/database_constants.dart';
 import '../database/app_database.dart';
+import '../models/capture_filters_field.dart';
 
 abstract class GalleryRecordLinkDataSource {
   Future<Map<String, String>> localIdsByBackendRecordId();
 }
 
+abstract interface class GalleryCaptureFilterAcknowledgements {
+  Future<Set<String>> confirmedCaptureFilterRecords({String? backendRecordId});
+}
+
 class SyncOutboxGalleryRecordLinkDataSource
-    implements GalleryRecordLinkDataSource {
+    implements GalleryRecordLinkDataSource, GalleryCaptureFilterAcknowledgements {
   factory SyncOutboxGalleryRecordLinkDataSource({Database? database}) =>
       SyncOutboxGalleryRecordLinkDataSource._(database);
 
@@ -43,6 +50,35 @@ class SyncOutboxGalleryRecordLinkDataSource
       );
     }
     return links;
+  }
+
+  @override
+  Future<Set<String>> confirmedCaptureFilterRecords({String? backendRecordId}) async {
+    final rows = await (await _db).query(
+      DatabaseConstants.tableSyncOutbox,
+      columns: const ['backend_record_id', 'payload_json'],
+      where: "operation_type IN ('PHOTO_UPLOAD_AND_RECORD','RECORD_PATCH') "
+          "AND backend_record_id IS NOT NULL AND state='SYNCED' "
+          "AND payload_json LIKE ?"
+          "${backendRecordId == null ? '' : ' AND backend_record_id = ?'}",
+      whereArgs: [
+        '%"${CaptureFiltersField.syncKey}":"${CaptureFiltersField.confirmed}"%',
+        if (backendRecordId != null) backendRecordId,
+      ],
+    );
+    final confirmed = <String>{};
+    for (final row in rows) {
+      try {
+        final payload = jsonDecode(row['payload_json'] as String);
+        if (payload is Map &&
+            payload[CaptureFiltersField.syncKey] == CaptureFiltersField.confirmed) {
+          confirmed.add(row['backend_record_id'] as String);
+        }
+      } on FormatException {
+        // A corrupt legacy Outbox payload is not server confirmation.
+      }
+    }
+    return confirmed;
   }
 }
 

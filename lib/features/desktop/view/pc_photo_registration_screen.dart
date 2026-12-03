@@ -10,9 +10,12 @@ import 'package:provider/provider.dart';
 import '../../../core/constants/detect_method.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../data/models/astro_filter.dart';
+import '../../../data/models/capture_filter_snapshot.dart';
 import '../../../data/models/equipment.dart';
 import '../../../data/models/catalog_object.dart';
 import '../../../data/models/shooting_record.dart';
+import '../../../data/repositories/astro_filter_repository.dart';
 import '../../../data/repositories/equipment_repository.dart';
 import '../../../shared/widgets/photo_capture_location_text.dart';
 import '../../../services/metadata_format.dart';
@@ -73,6 +76,7 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
   final _externalExifListeners = <RegistrationSession, VoidCallback>{};
   final _savedRecords = <ShootingRecord>[];
   final _saveErrors = <RegistrationSession, String>{};
+  final _filterOptions = <RegistrationSession, _CaptureFilterOptions>{};
 
   RegistrationSession? get _session => _sessions.isEmpty ? null : _sessions[_selectedIndex];
   bool get _isWindowsLayout => Theme.of(context).platform == TargetPlatform.windows;
@@ -88,7 +92,10 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
       _sessions.addAll(widget.initialSessions!);
       for (final session in _sessions) {
         void onExifReady() {
-          if (mounted && identical(_session, session)) setState(_syncControllersFromSession);
+          if (mounted && identical(_session, session)) {
+            setState(_syncControllersFromSession);
+            unawaited(_loadAvailableFilters(session));
+          }
         }
         session.exifReady.addListener(onExifReady);
         _externalExifListeners[session] = onExifReady;
@@ -135,6 +142,8 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
     setState(() {
       _equipment = results[0] as List<Equipment>;
     });
+    final session = _session;
+    if (session != null) unawaited(_loadAvailableFilters(session));
   }
 
   Future<void> _selectFiles() async {
@@ -232,6 +241,8 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
       unawaited(session.ensureThumbnailLoaded());
       unawaited(_enrichSession(session));
     }
+    final current = _session;
+    if (current != null) unawaited(_loadAvailableFilters(current));
     _showMessage(ignored > 0
         ? '사진 ${sessions.length}장을 추가했습니다. 지원하지 않는 파일 $ignored개는 제외했습니다.'
         : '사진 ${sessions.length}장을 등록 목록에 추가했습니다.');
@@ -274,6 +285,7 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
     }
     if (mounted && _sessions.contains(session) && identical(session, _session)) {
       setState(_syncControllersFromSession);
+      unawaited(_loadAvailableFilters(session));
     }
   }
 
@@ -283,6 +295,7 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
       _selectedIndex = index;
       _syncControllersFromSession();
     });
+    unawaited(_loadAvailableFilters(_sessions[index]));
   }
 
   void _syncControllersFromSession() {
@@ -377,6 +390,12 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
       _showMessage('사진 분석이 끝나면 등록할 수 있습니다.');
       return;
     }
+    final filterReviewIndex = _sessions.indexWhere((session) => session.captureFiltersNeedReview);
+    if (filterReviewIndex != -1) {
+      _selectSession(filterReviewIndex);
+      _showMessage('장비가 바뀐 사진의 필터를 다시 확인하거나 필터 미사용을 선택하세요.');
+      return;
+    }
     for (final session in _sessions) {
       if (!(await _confirmTargetMismatch(session))) return;
       if (!mounted) return;
@@ -419,11 +438,14 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
           }
           _autoIntegrationBySession.remove(session);
           _autoFocalBySession.remove(session);
+          _filterOptions.remove(session);
           session.disposeNotifiers();
         }
         _selectedIndex = _sessions.isEmpty ? 0 : _selectedIndex.clamp(0, _sessions.length - 1);
         _syncControllersFromSession();
       });
+      final remaining = _session;
+      if (remaining != null) unawaited(_loadAvailableFilters(remaining));
       if (saved.isNotEmpty) {
         try {
           await Future.wait([
@@ -658,9 +680,6 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
   Widget _buildInfoPanel({bool scrollable = true}) {
     final session = _session!;
     final selectedEquipment = _equipment.where((item) => item.id == session.equipmentId).firstOrNull;
-    final filters = selectedEquipment?.effectiveCaptureCapability?.filters ?? const [];
-    final matchingFilters = filters.where((filter) => filter.name == session.filter).toList();
-    final selectedFilterId = matchingFilters.length == 1 ? matchingFilters.single.id : null;
     final compact = MediaQuery.sizeOf(context).width < 600;
     Widget pair(Widget first, Widget second) => compact
         ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [first, second])
@@ -710,22 +729,8 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
         ),
         pair(
           IntegrationMinutesField(controller: _integration, label: '총 적산시간', hintText: '30'),
-          _Dropdown<String?>(
-            key: ValueKey('filter-${session.payload.photoId}-${session.equipmentId}'),
-            label: '필터',
-            value: selectedFilterId,
-            hint: selectedEquipment == null ? '먼저 장비를 선택하세요' : '등록된 필터 없음',
-            items: [
-              const DropdownMenuItem(value: null, child: Text('선택 안 함')),
-              ...filters.map((filter) => DropdownMenuItem(value: filter.id, child: Text(filter.name))),
-            ],
-            onChanged: selectedEquipment == null || filters.isEmpty ? null : (id) => setState(() {
-              session.filter = filters.where((filter) => filter.id == id).firstOrNull?.name;
-            }),
-          ),
+          _buildCaptureFilters(session, hasEquipment: selectedEquipment != null),
         ),
-        if (selectedFilterId == null && session.filter?.isNotEmpty == true)
-          Text('기존 필터: ${session.filter}', style: const TextStyle(color: AppColors.textSecondary)),
         _Field(controller: _focalLength, label: '초점거리', hint: '160', suffix: 'mm', numeric: true),
         const _Section('메모'),
         _Field(controller: _memo, label: '보정 / 촬영 메모', hint: '보정 또는 촬영 메모를 입력하세요', maxLines: 3),
@@ -774,10 +779,10 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
 
   void _selectEquipment(String? id) {
     final equipment = _equipment.where((item) => item.id == id).firstOrNull;
+    final session = _session!;
+    final changed = session.equipmentId != equipment?.id;
     setState(() {
-      final session = _session!;
-      session.equipmentId = equipment?.id;
-      session.equipment = equipment?.name;
+      session.selectEquipment(equipment?.id, equipment?.name);
       final focal = equipment?.focalLengthMm;
       final previousAuto = _autoFocalBySession[session];
       if (focal == null) {
@@ -789,9 +794,170 @@ class _PcPhotoRegistrationScreenState extends State<PcPhotoRegistrationScreen> {
         _focalLength.text = value;
       }
     });
+    if (changed) unawaited(_loadAvailableFilters(session, refresh: true));
   }
 
+  Future<void> _loadAvailableFilters(
+    RegistrationSession session, {
+    bool refresh = false,
+  }
+  ) async {
+    if (!mounted || !_sessions.contains(session)) return;
+    final equipmentId = session.equipmentId;
+    final previous = _filterOptions[session];
+    if (equipmentId == null) {
+      if (previous != null || session.captureFiltersNeedReview) {
+        setState(() {
+          _filterOptions.remove(session);
+          session.reconcileCaptureFilters(const [], complete: true);
+        });
+      }
+      return;
+    }
+    if (!refresh && previous?.equipmentId == equipmentId) return;
+
+    final request = _CaptureFilterOptions(equipmentId);
+    setState(() => _filterOptions[session] = request);
+    bool isCurrent() => mounted && _sessions.contains(session) &&
+        session.equipmentId == equipmentId && identical(_filterOptions[session], request);
+
+    try {
+      final repository = context.read<AstroFilterRepository?>();
+      if (repository == null) throw StateError('Filter repository unavailable');
+      final complete = await repository.isBootstrapped();
+      if (!isCurrent()) return;
+      final available = await repository.listAvailable(equipmentId);
+      if (!isCurrent()) return;
+      setState(() {
+        _filterOptions[session] = _CaptureFilterOptions(
+          equipmentId, available: available, complete: complete,
+        );
+        session.reconcileCaptureFilters(available, complete: complete);
+      });
+    } catch (_) {
+      if (!isCurrent()) return;
+      setState(() => _filterOptions[session] = _CaptureFilterOptions(equipmentId, failed: true));
+    }
+  }
+
+  Widget _buildCaptureFilters(RegistrationSession session, {required bool hasEquipment}) {
+    final options = _filterOptions[session];
+    final current = options?.equipmentId == session.equipmentId ? options : null;
+    final available = current?.available ?? const <AvailableEquipmentFilter>[];
+    final selection = session.captureFilters;
+    final hint = !hasEquipment
+        ? '등록된 장비를 선택하면 필터를 고를 수 있습니다.'
+        : current?.failed == true
+        ? '필터 목록을 읽지 못했습니다. 다시 조회해 주세요.'
+        : current == null || current.isLoading
+        ? '필터 목록을 불러오는 중입니다.'
+        : !current.complete
+        ? '초기 필터 동기화 전입니다. 확인된 필터만 표시합니다.'
+        : available.isEmpty
+        ? '이 장비에서 사용할 수 있는 필터가 없습니다.'
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('필터', style: Theme.of(context).textTheme.labelLarge),
+        Wrap(
+          spacing: 4,
+          children: [
+            OutlinedButton(
+              key: const Key('capture-filter-open'),
+              onPressed: _isSaving || !hasEquipment || current == null || available.isEmpty
+                  ? null : () => _pickCaptureFilters(session, current, available),
+              child: const Text('필터 선택'),
+            ),
+            TextButton(
+              key: const Key('capture-filter-none'),
+              onPressed: _isSaving ? null : () => setState(() => session.setCaptureFilters(const [])),
+              child: const Text('필터 미사용'),
+            ),
+            if (hasEquipment)
+              IconButton(
+                tooltip: '필터 목록 다시 조회',
+                onPressed: _isSaving || current?.isLoading == true ? null
+                    : () => _loadAvailableFilters(session, refresh: true),
+                icon: const Icon(Icons.refresh),
+              ),
+          ],
+        ),
+        if (session.captureFiltersNeedReview)
+          const Text('장비가 변경되었습니다. 필터를 다시 선택하거나 미사용을 확인하세요.'),
+        if (hint != null) Text(hint, style: const TextStyle(color: AppColors.textSecondary)),
+        if (selection != null) ...[
+          if (selection.isEmpty) const Text('필터를 사용하지 않음'),
+          for (final filter in selection) Text('✓ ${filter.displayLabel}'),
+        ] else if (session.filter?.isNotEmpty == true)
+          Text('가져온 필터 정보: ${session.filter}', style: const TextStyle(color: AppColors.textSecondary)),
+      ],
+    );
+  }
+
+  Future<void> _pickCaptureFilters(RegistrationSession session,
+      _CaptureFilterOptions options, List<AvailableEquipmentFilter> available) async {
+    final validKeys = {for (final filter in available) (filter.source, filter.filterId)};
+    final draft = {
+      for (final filter in session.captureFilters ?? const <CaptureFilterSnapshot>[])
+        if (validKeys.contains(filter.key)) filter.key: filter,
+    };
+    final result = await showDialog<List<CaptureFilterSnapshot>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('촬영 필터 선택'),
+          content: SizedBox(
+            width: 410,
+            height: (MediaQuery.sizeOf(context).height * .48).clamp(100.0, 360.0).toDouble(),
+            child: ListView.builder(
+              itemCount: available.length,
+              itemBuilder: (context, index) {
+                final filter = CaptureFilterSnapshot.fromAvailable(available[index]);
+                return CheckboxListTile(
+                  key: ValueKey('capture-filter-option-${filter.source.name}-${filter.filterId}'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(filter.productNameSnapshot),
+                  subtitle: Text('${filter.filterType.wireValue} · ${filter.sourceLabel}'),
+                  value: draft.containsKey(filter.key),
+                  onChanged: (checked) => update(() {
+                    if (checked == true) {
+                      draft[filter.key] = filter;
+                    } else {
+                      draft.remove(filter.key);
+                    }
+                  }),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, draft.values.toList()),
+              child: const Text('적용'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || result == null || !identical(session, _session) ||
+        session.equipmentId != options.equipmentId || !identical(_filterOptions[session], options)) return;
+    setState(() => session.setCaptureFilters(result));
+  }
 }
+
+class _CaptureFilterOptions {
+  _CaptureFilterOptions(this.equipmentId, {this.available, this.complete = false, this.failed = false});
+
+  final String equipmentId;
+  final List<AvailableEquipmentFilter>? available;
+  final bool complete;
+  final bool failed;
+
+  bool get isLoading => available == null && !failed;
+}
+
 class _DropSurface extends StatelessWidget {
   const _DropSurface({required this.active, required this.child});
   final bool active;

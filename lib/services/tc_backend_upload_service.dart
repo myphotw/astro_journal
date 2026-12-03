@@ -8,6 +8,7 @@ import 'package:path/path.dart' as path;
 import 'package:uuid/uuid.dart';
 
 import '../data/models/backend_upload_result.dart';
+import '../data/models/capture_filters_field.dart';
 import '../data/models/shooting_record.dart';
 import 'metadata_format.dart';
 import 'tc_backend_settings_service.dart';
@@ -179,6 +180,7 @@ class TcBackendUploadService implements TcBackendUploadStages {
     return ObservationRecordResult(
       backendRecordId: result.id,
       revision: result.revision,
+      captureFiltersConfirmed: result.captureFiltersConfirmed,
     );
   }
 
@@ -186,6 +188,7 @@ class TcBackendUploadService implements TcBackendUploadStages {
     ShootingRecord record, {
     String? clientFileId,
     TcBackendUploadMetadata? metadata,
+    bool includeCaptureFilters = false,
   }) async {
     final settings = await settingsService.load();
     final baseUrl = TcBackendSettings.normalizeBaseUrl(settings.baseUrl);
@@ -242,6 +245,7 @@ class TcBackendUploadService implements TcBackendUploadStages {
           commonFileId!,
           record,
           uploadJobId: jobId,
+          includeCaptureFilters: includeCaptureFilters,
         );
       } on TcBackendUploadException catch (error) {
         return BackendUploadResult(
@@ -266,6 +270,7 @@ class TcBackendUploadService implements TcBackendUploadStages {
         commonFileId: commonFileId,
         backendRecordId: created.id,
         recordRevision: created.revision,
+        captureFiltersConfirmed: created.captureFiltersConfirmed,
       );
     } on _UploadException catch (error) {
       return BackendUploadResult(
@@ -425,12 +430,14 @@ class TcBackendUploadService implements TcBackendUploadStages {
     ShootingRecord record, {
     String? clientRecordId,
     String? uploadJobId,
+    bool includeCaptureFilters = true,
   }) async {
     final payload = observationRecordPayload(
       record,
       commonFileId,
       clientRecordId: clientRecordId,
       uploadJobId: uploadJobId,
+      includeCaptureFilters: includeCaptureFilters,
     );
     final request =
         http.Request('POST', Uri.parse('$baseUrl/api/astro/records'))
@@ -449,7 +456,15 @@ class TcBackendUploadService implements TcBackendUploadStages {
       );
     }
     final revision = (map['revision'] as num?)?.toInt();
-    return _RecordResponse(id, revision);
+    final requested = CaptureFiltersField.fromMap(payload);
+    final returned = CaptureFiltersField.fromMap(map);
+    return _RecordResponse(
+      id,
+      revision,
+      captureFiltersConfirmed: requested.isPresent
+          ? returned.confirms(requested)
+          : null,
+    );
   }
 
   Map<String, dynamic> observationRecordPayload(
@@ -457,6 +472,7 @@ class TcBackendUploadService implements TcBackendUploadStages {
     int commonFileId, {
     String? clientRecordId,
     String? uploadJobId,
+    bool includeCaptureFilters = true,
   }) {
     final legacyEquipmentName = record.exif?.equipment.trim();
     final payload = <String, dynamic>{
@@ -482,6 +498,9 @@ class TcBackendUploadService implements TcBackendUploadStages {
             record.exif?.exposure ?? '',
           ),
       'address': record.exif?.address,
+      if (includeCaptureFilters && record.exif?.captureFilters != null)
+        CaptureFiltersField.key:
+            CaptureFiltersField.present(record.exif?.captureFilters).toWire(),
     };
     if (clientRecordId != null) {
       payload['client_record_id'] = clientRecordId;
@@ -604,9 +623,10 @@ class _UploadResponse {
 }
 
 class _RecordResponse {
-  const _RecordResponse(this.id, this.revision);
+  const _RecordResponse(this.id, this.revision, {this.captureFiltersConfirmed});
   final String id;
   final int? revision;
+  final bool? captureFiltersConfirmed;
 }
 
 class TcBackendUploadException implements Exception {

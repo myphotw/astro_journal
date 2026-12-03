@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import '../data/datasources/gallery_record_link_datasource.dart';
 import '../data/datasources/sync_checkpoint_datasource.dart';
 import '../data/models/tc_backend_change.dart';
+import '../data/models/astro_filter.dart';
 import '../data/models/gallery_item.dart';
 import '../data/models/gallery_observation_projection.dart';
 import '../data/repositories/gallery_repository.dart';
@@ -11,6 +14,7 @@ import 'tc_backend_settings_service.dart';
 import 'tc_backend_sync_coordinator.dart';
 import 'tc_backend_sync_gate.dart';
 import 'astrojournal_local_capture_reset_service.dart';
+import 'astro_filter_sync_handler.dart';
 
 class TcBackendPullSyncCoordinator implements TcBackendDrainRunner {
   factory TcBackendPullSyncCoordinator({
@@ -28,6 +32,7 @@ class TcBackendPullSyncCoordinator implements TcBackendDrainRunner {
     Future<bool> Function(TcBackendChange change)? equipmentChangeApplier,
     Future<bool> Function(TcBackendChange change)?
     multiNightFramingChangeApplier,
+    AstroFilterSyncHandler? filterSync,
     int maxPagesPerDrain = 100,
   }) => TcBackendPullSyncCoordinator._(
     changesApi,
@@ -43,6 +48,7 @@ class TcBackendPullSyncCoordinator implements TcBackendDrainRunner {
     observationSiteChangeApplier,
     equipmentChangeApplier,
     multiNightFramingChangeApplier,
+    filterSync,
     maxPagesPerDrain,
   );
 
@@ -60,6 +66,7 @@ class TcBackendPullSyncCoordinator implements TcBackendDrainRunner {
     this._observationSiteChangeApplier,
     this._equipmentChangeApplier,
     this._multiNightFramingChangeApplier,
+    this._filterSync,
     this.maxPagesPerDrain,
   );
 
@@ -80,6 +87,7 @@ class TcBackendPullSyncCoordinator implements TcBackendDrainRunner {
   final Future<bool> Function(TcBackendChange change)? _equipmentChangeApplier;
   final Future<bool> Function(TcBackendChange change)?
   _multiNightFramingChangeApplier;
+  final AstroFilterSyncHandler? _filterSync;
   final int maxPagesPerDrain;
   bool _draining = false;
 
@@ -90,7 +98,16 @@ class TcBackendPullSyncCoordinator implements TcBackendDrainRunner {
     try {
       final settings = await _settingsService.load();
       if (!settings.enabled || !settings.isConfigured) return;
-      await _syncGate.runExclusive(_drainExclusive);
+      try {
+        await _syncGate.runExclusive(_drainExclusive);
+      } finally {
+        final filters = _filterSync;
+        if (filters != null) {
+          // Bootstrap does not change the outcome of an unrelated Pull.
+          // A failure leaves the marker unset for the next attempt.
+          unawaited(filters.bootstrap().catchError((Object _) {}));
+        }
+      }
     } finally {
       _draining = false;
     }
@@ -103,6 +120,11 @@ class TcBackendPullSyncCoordinator implements TcBackendDrainRunner {
       for (var pageIndex = 0; pageIndex < maxPagesPerDrain; pageIndex++) {
         final page = await _changesApi.getChanges(cursor: cursor);
         for (final change in page.changes) {
+          final filterKind = AstroFilterResourceKind.fromFeed(change.resourceType);
+          if (filterKind != null) {
+            await _filterSync?.applyChange(change, filterKind);
+            continue;
+          }
           if (change.isAstroJournalReset) {
             await _localCaptureReset?.clearCaptureData();
             continue;

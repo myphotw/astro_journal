@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'capture_filters_field.dart';
 import 'plate_solve_queue.dart';
 import 'plate_solve_result.dart';
 
@@ -35,6 +36,8 @@ class GalleryItem {
     this.integrationSecondsPresent = false,
     this.address,
     this.addressPresent = false,
+    this.captureFilters = const CaptureFiltersField.absent(),
+    this.captureFiltersPreviouslyConfirmed = false,
     this.memo = '',
     this.syncedAt,
     this.syncState,
@@ -72,6 +75,9 @@ class GalleryItem {
   final bool integrationSecondsPresent;
   final String? address;
   final bool addressPresent;
+  final CaptureFiltersField captureFilters;
+  // Local cache evidence, not a server field.
+  final bool captureFiltersPreviouslyConfirmed;
   final String memo;
   final DateTime? syncedAt;
   final String? syncState;
@@ -108,6 +114,8 @@ class GalleryItem {
     bool updateIntegrationSeconds = false,
     String? address,
     bool updateAddress = false,
+    CaptureFiltersField? captureFilters,
+    bool? captureFiltersPreviouslyConfirmed,
     DateTime? syncedAt,
     String? syncState,
   }) => GalleryItem(
@@ -160,6 +168,9 @@ class GalleryItem {
         integrationSecondsPresent || updateIntegrationSeconds,
     address: updateAddress ? address : this.address,
     addressPresent: addressPresent || updateAddress,
+    captureFilters: captureFilters ?? this.captureFilters,
+    captureFiltersPreviouslyConfirmed:
+        captureFiltersPreviouslyConfirmed ?? this.captureFiltersPreviouslyConfirmed,
     memo: memo ?? this.memo,
     syncedAt: syncedAt ?? this.syncedAt,
     syncState: syncState ?? this.syncState,
@@ -197,12 +208,17 @@ class GalleryItem {
     if (integrationSecondsPresent)
       'integration_seconds': integrationSeconds,
     if (addressPresent) 'address': address,
+    if (captureFilters.isPresent)
+      CaptureFiltersField.key: captureFilters.toWire(),
+    if (captureFiltersPreviouslyConfirmed)
+      '_capture_filters_previously_confirmed': true,
     'memo': memo,
     'last_synced_at': syncedAt?.toUtc().toIso8601String(),
     'sync_state': syncState,
   };
 
   factory GalleryItem.fromJson(Map<String, dynamic> json) {
+    final captureFilters = CaptureFiltersField.fromMap(json);
     return GalleryItem(
       backendRecordId: _requiredString(json, 'record_id'),
       revision: _requiredInt(json, 'revision'),
@@ -243,6 +259,9 @@ class GalleryItem {
       integrationSecondsPresent: json.containsKey('integration_seconds'),
       address: _string(json['address']),
       addressPresent: json.containsKey('address'),
+      captureFilters: captureFilters,
+      captureFiltersPreviouslyConfirmed: captureFilters.value != null ||
+          json['_capture_filters_previously_confirmed'] == true,
       memo: json['memo'] as String? ?? '',
       syncedAt: _dateTime(json['last_synced_at']),
       syncState: _string(json['sync_state']),

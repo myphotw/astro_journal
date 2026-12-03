@@ -25,6 +25,7 @@ class _EquipmentListScreenState extends State<EquipmentListScreen> {
   @override
   Widget build(BuildContext context) {
     final viewModel = context.watch<EquipmentViewModel>();
+    final items = viewModel.equipment;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -38,37 +39,38 @@ class _EquipmentListScreenState extends State<EquipmentListScreen> {
         icon: const Icon(Icons.add),
         label: const Text('장비 등록'),
       ),
-      body: viewModel.isLoading && viewModel.equipment.isEmpty
-          ? const Center(child: CircularProgressIndicator())
-          : viewModel.equipment.isEmpty
-              ? const Center(
-                  child: Text(
-                    '등록된 장비가 없습니다.\n+ 버튼으로 장비를 등록하세요.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.textSecondary),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-                  itemCount: viewModel.equipment.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final item = viewModel.equipment[index];
-                    return _EquipmentCard(
-                      equipment: item,
-                      onTap: () => _openForm(context, equipment: item),
-                      onToggleActive: () => viewModel.toggleActive(item),
-                      onDelete: () => _confirmDelete(context, item),
-                    );
-                  },
-                ),
+      body: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+        itemCount: items.isEmpty ? 1 : items.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemBuilder: (context, index) {
+          if (items.isEmpty) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Center(
+                child: viewModel.isLoading
+                    ? const CircularProgressIndicator()
+                    : const Text(
+                        '등록된 장비가 없습니다.\n+ 버튼으로 장비를 등록하세요.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppColors.textSecondary),
+                      ),
+              ),
+            );
+          }
+          final item = items[index];
+          return _EquipmentCard(
+            equipment: item,
+            onTap: () => _openForm(context, equipment: item),
+            onToggleActive: () => viewModel.toggleActive(item),
+            onDelete: () => _confirmDelete(context, item),
+          );
+        },
+      ),
     );
   }
 
-  Future<void> _openForm(
-    BuildContext context, {
-    Equipment? equipment,
-  }) async {
+  Future<void> _openForm(BuildContext context, {Equipment? equipment}) async {
     final viewModel = context.read<EquipmentViewModel>();
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -146,8 +148,7 @@ class _EquipmentCard extends StatelessWidget {
             color: equipment.isActive
                 ? AppColors.textPrimary
                 : AppColors.textSecondary,
-            decoration:
-                equipment.isActive ? null : TextDecoration.lineThrough,
+            decoration: equipment.isActive ? null : TextDecoration.lineThrough,
           ),
         ),
         subtitle: Text(

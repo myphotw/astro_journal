@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'capture_filters_field.dart';
+
 enum SyncOutboxState {
   queued,
   uploading,
@@ -10,18 +12,20 @@ enum SyncOutboxState {
   cancelled,
 }
 
-enum SyncOperationType { photoUploadAndRecord, recordPatch, recordDelete }
+enum SyncOperationType { photoUploadAndRecord, recordPatch, recordDelete, filterMutation }
 
 extension SyncOperationTypeStorage on SyncOperationType {
   String get databaseValue => switch (this) {
     SyncOperationType.photoUploadAndRecord => 'PHOTO_UPLOAD_AND_RECORD',
     SyncOperationType.recordPatch => 'RECORD_PATCH',
     SyncOperationType.recordDelete => 'RECORD_DELETE',
+    SyncOperationType.filterMutation => 'FILTER_MUTATION',
   };
 
   static SyncOperationType fromDatabase(Object? value) => switch (value) {
     'RECORD_PATCH' => SyncOperationType.recordPatch,
     'RECORD_DELETE' => SyncOperationType.recordDelete,
+    'FILTER_MUTATION' => SyncOperationType.filterMutation,
     _ => SyncOperationType.photoUploadAndRecord,
   };
 }
@@ -57,6 +61,13 @@ class SyncOutboxItem {
   final String? backendFileId;
   final String? backendRecordId;
   final String? uploadJobId;
+  /// Separate from whether the photo/ObservationRecord itself synchronized.
+  bool? get captureFiltersConfirmed => switch (payload[CaptureFiltersField.syncKey]) {
+    CaptureFiltersField.confirmed => true,
+    CaptureFiltersField.unconfirmed => false,
+    _ => null,
+  };
+
   Map<String, dynamic> toMap() {
     final now = DateTime.now().toUtc().toIso8601String();
     return {

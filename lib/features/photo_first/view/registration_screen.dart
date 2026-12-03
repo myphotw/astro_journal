@@ -948,7 +948,12 @@ class _MemoStep extends StatelessWidget {
             ),
             _SummaryRow(label: '노출', value: _dash(confirmed.singleExpSec)),
             _SummaryRow(label: '적분', value: _dash(confirmed.totalExpSec)),
-            _SummaryRow(label: '필터', value: _dash(confirmed.filter)),
+            if (confirmed.captureFilters case final filters?) ...[
+              if (filters.isEmpty) const _SummaryRow(label: '필터', value: '미사용'),
+              for (final filter in filters)
+                _SummaryRow(label: '필터', value: filter.displayLabel),
+            ] else
+              _SummaryRow(label: '필터', value: _dash(confirmed.filter)),
             _SummaryRow(label: 'ISO', value: _dash(confirmed.iso)),
             _SummaryRow(label: '조리개', value: _dash(confirmed.fstop)),
             _SummaryRow(label: '초점', value: _dash(confirmed.focal)),

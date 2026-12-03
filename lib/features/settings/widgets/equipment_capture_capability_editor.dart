@@ -10,10 +10,12 @@ class EquipmentCaptureCapabilityEditor extends StatelessWidget {
     super.key,
     required this.value,
     required this.onChanged,
+    this.filterManagement,
   });
 
   final EquipmentCaptureCapability value;
   final ValueChanged<EquipmentCaptureCapability> onChanged;
+  final Widget? filterManagement;
 
   @override
   Widget build(BuildContext context) {
@@ -93,15 +95,22 @@ class EquipmentCaptureCapabilityEditor extends StatelessWidget {
                 onChanged(value.copyWith(clearGainCapability: true)),
           ),
         const SizedBox(height: 18),
+        if (filterManagement != null) ...[
+          filterManagement!,
+          const SizedBox(height: 18),
+        ],
         _sectionHeader(
           context,
-          title: '지원 필터',
+          title: filterManagement == null ? '지원 필터' : '기존 지원 필터 (v1)',
           onAdd: () => _addFilter(context),
-          addLabel: '필터 추가',
+          addLabel: filterManagement == null ? '필터 추가' : '기존 필터 추가',
         ),
-        const Text(
-          '프리셋으로 등록된 필터도 목록에서 삭제할 수 있습니다.',
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+        Text(
+          filterManagement == null
+              ? '프리셋으로 등록된 필터도 목록에서 삭제할 수 있습니다.'
+              : '사진 등록과 추천에서 사용하는 기존 지원 사양입니다. '
+                    '위 필터 관리 목록과 별도로 장비 저장 시 반영됩니다.',
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
         ),
         const SizedBox(height: 8),
         if (value.filters.isEmpty)

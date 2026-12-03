@@ -2,10 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../data/models/backend_upload_result.dart';
+import '../data/models/capture_filters_field.dart';
+import '../data/models/exif_info.dart';
 import '../data/models/sync_outbox_item.dart';
 import '../data/repositories/gallery_repository.dart';
 import '../data/repositories/shooting_record_repository.dart';
 import '../data/repositories/sync_outbox_repository.dart';
+import 'astro_filter_sync_handler.dart';
+import 'tc_backend_filter_service.dart';
 import 'tc_backend_record_service.dart';
 import 'tc_backend_settings_service.dart';
 import 'tc_backend_sync_gate.dart';
@@ -37,6 +41,7 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
     this.catalogCaptureReconciler,
     TcBackendSyncGate? syncGate,
     this.scheduleDrain,
+    this.filterSync,
     this.waitingRecheckDelay = const Duration(seconds: 15),
     this.processingRecheckDelay = const Duration(seconds: 5),
   }) : _now = now ?? DateTime.now,
@@ -52,9 +57,11 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
   final Future<void> Function(String catalogObjectId)? catalogCaptureReconciler;
   final TcBackendSyncGate _syncGate;
   final TcBackendDrainScheduler? scheduleDrain;
+  final AstroFilterSyncHandler? filterSync;
   final Duration waitingRecheckDelay;
   final Duration processingRecheckDelay;
   bool _draining = false;
+  bool _filterDrainRequested = false;
   DateTime? _scheduledDrainAt;
   int _scheduleGeneration = 0;
 
@@ -66,7 +73,13 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
       await _syncGate.runExclusive(_drainExclusive);
     } finally {
       _draining = false;
+      if (_filterDrainRequested) requestFilterDrain();
     }
+  }
+
+  void requestFilterDrain() {
+    _filterDrainRequested = _draining;
+    if (!_draining) unawaited(drain().catchError((Object _) {}));
   }
 
   Future<void> _drainExclusive() async {
@@ -119,6 +132,7 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
       });
     } finally {
       _draining = false;
+      if (_filterDrainRequested) requestFilterDrain();
     }
   }
 
@@ -142,6 +156,22 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
         await _processRecordPatch(item);
       case SyncOperationType.recordDelete:
         await _processRecordDelete(item);
+      case SyncOperationType.filterMutation:
+        await _processFilterMutation(item);
+    }
+  }
+
+  Future<void> _processFilterMutation(SyncOutboxItem item) async {
+    try {
+      await filterSync?.push(item);
+    } on FilterRemoteException catch (error) {
+      await _failType(item, error.type, error.toString());
+    } on FormatException catch (error) {
+      await _failType(item, BackendUploadErrorType.malformedResponse, error.message);
+    } on ArgumentError {
+      await _failType(item, BackendUploadErrorType.malformedResponse, 'Invalid filter command.');
+    } on TypeError {
+      await _failType(item, BackendUploadErrorType.malformedResponse, 'Invalid filter command.');
     }
   }
 
@@ -249,8 +279,21 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
         item.operationId,
         SyncOutboxState.recordCreating,
       );
+      // Only the new registration's durable intent owns the POST field.
+      // Legacy/pending Outbox rows must not export a locally stored snapshot.
+      final intent = CaptureFiltersField.fromMap(durablePayload);
+      final baseExif = record.exif ??
+          ExifInfo.placeholder(filename: record.originalFilename ?? '');
+      final createRecord = record.exif == null && !intent.isPresent
+          ? record
+          : record.copyWith(
+              exif: baseExif.copyWith(
+                captureFilters: intent.value,
+                clearCaptureFilters: intent.value == null,
+              ),
+            );
       final created = await _upload.createObservationRecord(
-        record,
+        createRecord,
         commonFileId,
         clientRecordId: clientRecordId,
         uploadJobId: jobId,
@@ -260,6 +303,10 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
         'payload_json': jsonEncode(<String, Object?>{
           ...durablePayload,
           if (created.revision != null) 'revision': created.revision,
+          if (intent.isPresent)
+            CaptureFiltersField.syncKey: created.captureFiltersConfirmed == true
+                ? CaptureFiltersField.confirmed
+                : CaptureFiltersField.unconfirmed,
         }),
       });
       await _outbox.markSynced(
@@ -350,7 +397,8 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
       }
       final fields = <String, Object?>{...item.payload}
         ..remove('revision')
-        ..remove('current_revision');
+        ..remove('current_revision')
+        ..remove(CaptureFiltersField.syncKey);
       if (fields.isEmpty) {
         throw const TcBackendRecordException(
           BackendUploadErrorType.malformedResponse,
@@ -363,6 +411,20 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
         revisionValue.toInt(),
         fields,
       );
+      final requested = CaptureFiltersField.fromMap(fields);
+      if (fields.containsKey(CaptureFiltersField.key) &&
+          !CaptureFiltersField.fromMap(result.canonicalFields).confirms(requested)) {
+        await _outbox.patch(item.operationId, {
+          'payload_json': jsonEncode(<String, Object?>{
+            ...item.payload,
+            CaptureFiltersField.syncKey: CaptureFiltersField.unconfirmed,
+          }),
+        });
+        throw const TcBackendRecordException(
+          BackendUploadErrorType.incompatible,
+          'The server did not confirm the capture filters.',
+        );
+      }
       final canonical = <String, Object?>{...fields, ...result.canonicalFields};
       await galleryRepository?.applyLocalPatch(
         recordId,
@@ -373,6 +435,8 @@ class TcBackendSyncCoordinator implements TcBackendDrainRunner {
         'payload_json': jsonEncode(<String, Object?>{
           'revision': result.revision,
           ...canonical,
+          if (requested.isPresent)
+            CaptureFiltersField.syncKey: CaptureFiltersField.confirmed,
         }),
       });
       await _outbox.rebaseQueuedRecordPatches(recordId, result.revision);

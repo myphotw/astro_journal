@@ -137,6 +137,7 @@ class TcBackendChangesService implements TcBackendChangesApi {
       },
       currentRevision: (json['current_revision'] as num?)?.toInt(),
       cursor: _string(json['cursor'] ?? json['id']),
+      tombstone: json['tombstone'] == true,
     );
   }
 

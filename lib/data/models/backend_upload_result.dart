@@ -9,6 +9,7 @@ class BackendUploadResult {
     this.commonFileId,
     this.backendRecordId,
     this.recordRevision,
+    this.captureFiltersConfirmed,
     this.errorType,
     this.errorMessage,
   });
@@ -23,6 +24,7 @@ class BackendUploadResult {
       commonFileId = null,
       backendRecordId = null,
       recordRevision = null,
+      captureFiltersConfirmed = null,
       errorType = null,
       errorMessage = null;
 
@@ -35,6 +37,8 @@ class BackendUploadResult {
   final int? commonFileId;
   final String? backendRecordId;
   final int? recordRevision;
+  /// Null when no filters were sent; false when the server did not echo them.
+  final bool? captureFiltersConfirmed;
   final BackendUploadErrorType? errorType;
   final String? errorMessage;
 }
@@ -100,7 +104,12 @@ class UploadJobResult {
 }
 
 class ObservationRecordResult {
-  const ObservationRecordResult({required this.backendRecordId, this.revision});
+  const ObservationRecordResult({
+    required this.backendRecordId,
+    this.revision,
+    this.captureFiltersConfirmed,
+  });
   final String backendRecordId;
   final int? revision;
+  final bool? captureFiltersConfirmed;
 }

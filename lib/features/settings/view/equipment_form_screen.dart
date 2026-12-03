@@ -10,8 +10,11 @@ import '../../../data/models/equipment.dart';
 import '../../../data/models/equipment_capture_capability.dart';
 import '../../../data/models/equipment_exposure_capability.dart';
 import '../../../data/models/eyepiece.dart';
-import '../widgets/equipment_capture_capability_editor.dart';
+import '../../../data/repositories/astro_filter_repository.dart';
+import '../../../services/tc_backend_pull_sync_coordinator.dart';
 import '../viewmodel/equipment_view_model.dart';
+import '../widgets/equipment_capture_capability_editor.dart';
+import '../widgets/equipment_filter_management.dart';
 
 class EquipmentFormScreen extends StatefulWidget {
   const EquipmentFormScreen({super.key, required this.initial});
@@ -221,6 +224,12 @@ class _EquipmentFormScreenState extends State<EquipmentFormScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final filterRepository =
+        _isEditing &&
+            widget.initial.isImaging &&
+            _purpose == EquipmentPurpose.imaging
+        ? context.read<AstroFilterRepository?>()
+        : null;
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -277,8 +286,29 @@ class _EquipmentFormScreenState extends State<EquipmentFormScreen> {
             _buildTextField(_focalCtrl, '초점거리 (mm)', '160'),
             const SizedBox(height: 12),
             _buildFovFields(),
+            if (!_isEditing)
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: Text(
+                  '내장 필터 관리와 외부 필터 연결은 장비를 처음 저장한 뒤 장비 수정에서 할 수 있습니다.',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
             EquipmentCaptureCapabilityEditor(
               value: _captureCapability,
+              filterManagement: filterRepository == null
+                  ? null
+                  : EquipmentFilterManagement(
+                      equipmentId: widget.initial.id,
+                      equipmentActive: widget.initial.isActive,
+                      repository: filterRepository,
+                      refreshFromServer: context
+                          .read<TcBackendPullSyncCoordinator?>()
+                          ?.drain,
+                    ),
               onChanged: (value) => setState(() {
                 _captureCapability = value;
               }),

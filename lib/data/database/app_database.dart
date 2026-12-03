@@ -125,6 +125,7 @@ class AppDatabase {
     await _createObservationSiteSyncTables(db);
     await _createMultiNightFramingTables(db);
     await _createSyncOutboxTable(db);
+    if (version >= 37) await _createFilterResourcesTable(db);
     await _createGalleryCacheTable(db);
     await _createIndexes(db);
     await CatalogFtsService.ensureSchema(db);
@@ -455,6 +456,29 @@ class AppDatabase {
         ADD COLUMN ${DatabaseConstants.colCaptureCapabilityJson} TEXT
       ''');
     }
+    if (oldVersion < 37 && newVersion >= 37) {
+      await _createFilterResourcesTable(db);
+    }
+  }
+
+  static Future<void> _createFilterResourcesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DatabaseConstants.tableFilterResources} (
+        resource_type TEXT NOT NULL,
+        resource_id TEXT NOT NULL,
+        equipment_id TEXT,
+        external_filter_id TEXT,
+        revision INTEGER NOT NULL,
+        is_deleted INTEGER NOT NULL,
+        deleted_at TEXT,
+        payload_json TEXT,
+        PRIMARY KEY (resource_type, resource_id)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_filter_resources_equipment
+      ON ${DatabaseConstants.tableFilterResources} (equipment_id, is_deleted)
+    ''');
   }
 
   static Future<void> _createMultiNightFramingTables(Database db) async {

@@ -1,4 +1,6 @@
 import 'package:astro_journal/core/constants/catalog_type.dart';
+import 'package:astro_journal/data/models/astro_filter.dart';
+import 'package:astro_journal/data/models/capture_filter_snapshot.dart';
 import 'package:astro_journal/data/models/catalog_candidate.dart';
 import 'package:astro_journal/data/models/catalog_object.dart';
 import 'package:astro_journal/data/models/exif_info.dart';
@@ -17,6 +19,61 @@ import 'package:astro_journal/services/photo_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('preserves local EXIF and stores explicit filter choices in the new Outbox', () async {
+    final outbox = _CapturingOutbox();
+    final service = PhotoRegistrationService(
+      photoService: _FakePhotoService(),
+      apiKeyService: ApiKeyService(),
+      exifService: ExifService(),
+      shootingRecordRepository: _MemoryRecords(),
+      catalogRepository: _MemoryCatalog(),
+      syncOutboxRepository: outbox,
+    );
+    final original = _payload(exifDate: '2026-08-17T23:30:00');
+    final payload = original.copyWith(exifInfo: original.exifInfo.copyWith(filter: 'Legacy LP'));
+    Future<ExifInfo> save(ConfirmedMetadata confirmed) async {
+      final record = await service.registerPhotoRecord(
+        payload: payload, confirmed: confirmed, celestialObjectId: 'M42',
+      );
+      expect(outbox.created!.payload.containsKey('captureFilters'), isFalse);
+      return ShootingRecord.fromMap(record.toMap()).exif!;
+    }
+
+    final untouched = await save(const ConfirmedMetadata());
+    expect(untouched.filter, 'Legacy LP');
+    expect(untouched.captureFilters, isNull);
+    expect(untouched.toJson().containsKey('captureFilters'), isFalse);
+    expect(outbox.created!.payload.containsKey('capture_filters'), isFalse);
+
+    final none = await save(const ConfirmedMetadata(captureFilters: []));
+    expect(none.filter, isNull);
+    expect(none.captureFilters, isEmpty);
+    expect(none.toJson()['captureFilters'], isEmpty);
+    expect(outbox.created!.payload['capture_filters'], isEmpty);
+
+    const filters = [
+      CaptureFilterSnapshot(source: AvailableFilterSource.builtIn,
+          filterId: '00000000-0000-4000-8000-000000000021',
+          filterType: AstroFilterType.infraredCut, productNameSnapshot: '내장 필터'),
+      CaptureFilterSnapshot(source: AvailableFilterSource.external,
+          filterId: '00000000-0000-4000-8000-000000000022',
+          filterType: AstroFilterType.sulfurIIOxygenIII, productNameSnapshot: '외부 필터'),
+    ];
+    final selected = await save(const ConfirmedMetadata(captureFilters: filters));
+    expect(selected.filter, isNull);
+    expect(selected.toJson()['captureFilters'], [
+      {
+        'source': 'built_in', 'filterId': filters[0].filterId,
+        'filterType': 'IR-cut', 'productNameSnapshot': '내장 필터',
+      },
+      {
+        'source': 'external', 'filterId': filters[1].filterId,
+        'filterType': 'SII/OIII', 'productNameSnapshot': '외부 필터',
+      },
+    ]);
+    expect(outbox.created!.payload['capture_filters'], selected.toJson()['captureFilters']);
+  });
+
   test(
     'only saves the explicitly confirmed site even with different EXIF GPS',
     () async {

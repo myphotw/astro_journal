@@ -1,19 +1,23 @@
+import 'dart:async';
+
 import 'package:astro_journal/core/constants/catalog_type.dart';
 import 'package:astro_journal/core/constants/equipment_kind.dart';
 import 'package:astro_journal/core/constants/equipment_purpose.dart';
+import 'package:astro_journal/data/models/astro_filter.dart';
+import 'package:astro_journal/data/models/capture_filter_snapshot.dart';
 import 'package:astro_journal/data/models/catalog_object.dart';
 import 'package:astro_journal/data/models/equipment.dart';
 import 'package:astro_journal/data/models/equipment_capture_capability.dart';
 import 'package:astro_journal/data/models/exif_info.dart';
 import 'package:astro_journal/data/models/observation_site.dart';
 import 'package:astro_journal/data/models/photo_metadata.dart';
+import 'package:astro_journal/data/repositories/astro_filter_repository.dart';
 import 'package:astro_journal/data/repositories/equipment_repository.dart';
 import 'package:astro_journal/data/repositories/observation_site_repository.dart';
 import 'package:astro_journal/features/desktop/view/pc_photo_registration_screen.dart';
 import 'package:astro_journal/features/photo_first/models/registration_session.dart';
 import 'package:astro_journal/features/photo_first/viewmodel/photo_first_registration_view_model.dart';
 import 'package:astro_journal/services/photo_registration_service.dart';
-import 'package:astro_journal/shared/widgets/integration_minutes_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -39,6 +43,33 @@ class _Equipment extends Fake implements EquipmentRepository {
   Future<List<Equipment>> getAll({bool activeOnly = false}) async => items;
 }
 
+const _builtIn = AvailableEquipmentFilter(
+  source: AvailableFilterSource.builtIn,
+  filterId: '00000000-0000-4000-8000-000000000011',
+  type: AstroFilterType.infraredCut,
+  productName: '내장 제품',
+);
+const _external = AvailableEquipmentFilter(
+  source: AvailableFilterSource.external,
+  filterId: '00000000-0000-4000-8000-000000000012',
+  type: AstroFilterType.hydrogenAlphaOxygenIII,
+  productName: '외부 제품',
+  linkId: '00000000-0000-4000-8000-000000000013',
+);
+
+class _Filters extends Fake implements AstroFilterRepository {
+  _Filters(this.read, {this.bootstrapped = true});
+
+  final Future<List<AvailableEquipmentFilter>> Function(String) read;
+  bool bootstrapped;
+
+  @override
+  Future<List<AvailableEquipmentFilter>> listAvailable(String equipmentId) => read(equipmentId);
+
+  @override
+  Future<bool> isBootstrapped() async => bootstrapped;
+}
+
 class _Sites extends Fake implements ObservationSiteRepository {
   _Sites([this.items = const []]);
   final List<ObservationSite> items;
@@ -58,6 +89,34 @@ class _Photos extends ChangeNotifier
 }
 
 void main() {
+  test('equipment changes clear only unavailable choices and require explicit review', () {
+    final session = RegistrationSession(payload: PhotoRegistrationPayload(
+      photoId: 'review', localPath: 'review.jpg', originalFilename: 'review.jpg',
+      exifInfo: ExifInfo.placeholder(filename: 'review.jpg'),
+      metadata: const PhotoMetadata(),
+    ));
+    addTearDown(session.disposeNotifiers);
+    session.selectEquipment('a', '장비 A');
+    session.setCaptureFilters([for (final item in [_builtIn, _external])
+      CaptureFilterSnapshot.fromAvailable(item),
+    ]);
+    session.selectEquipment('b', '장비 B');
+    session.reconcileCaptureFilters(const [_external], complete: false);
+    expect(session.captureFilters, hasLength(2));
+    expect(session.captureFiltersNeedReview, isTrue);
+
+    session.reconcileCaptureFilters(const [_external], complete: true);
+    expect(session.captureFilters!.single.filterId, _external.filterId);
+    expect(session.captureFiltersNeedReview, isTrue);
+    session.setCaptureFilters(const []);
+    final enriched = session.payload.copyWith(exifInfo:
+        session.exifInfo.copyWith(filter: '가져온 필터'));
+    session.applyEnrichedPayload(enriched);
+    expect(session.captureFiltersNeedReview, isFalse);
+    expect(session.toConfirmedMetadata().captureFilters, isEmpty);
+    expect(session.filter, isNull);
+  });
+
   testWidgets(
     'batch positions are independent and explicit site keeps its address',
     (tester) async {
@@ -284,7 +343,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('equipment and filter menus float beside their fields', (
+  testWidgets('equipment menu floats; only confirmed filters can be selected together', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1400, 960));
@@ -304,6 +363,10 @@ void main() {
         ],
       ),
     );
+    final filters = _Filters((id) async {
+      expect(id, equipment.id);
+      return const [_builtIn, _external];
+    }, bootstrapped: false);
     final session = RegistrationSession(
       payload: PhotoRegistrationPayload(
         photoId: 'menu-photo',
@@ -331,6 +394,7 @@ void main() {
           Provider<EquipmentRepository>.value(
             value: _Equipment(const [equipment]),
           ),
+          Provider<AstroFilterRepository>.value(value: filters),
           Provider<ObservationSiteRepository>.value(value: _Sites()),
           ChangeNotifierProvider<PhotoFirstRegistrationViewModel>.value(
             value: _Photos(),
@@ -364,41 +428,99 @@ void main() {
     expect(session.equipmentId, 'equip-1');
     expect(find.widgetWithText(MenuItemButton, 'Draco'), findsNothing);
 
-    final filterField = find.byKey(const ValueKey('filter-menu-photo-equip-1'));
-    await tester.drag(
-      find.byType(SingleChildScrollView),
-      const Offset(0, -400),
-    );
+    final filterField = find.byKey(const Key('capture-filter-open'));
+    await tester.ensureVisible(filterField);
     await tester.pump();
     expect(filterField, findsOneWidget);
+    expect(find.textContaining('초기 필터 동기화 전'), findsOneWidget);
+    expect(find.text('이 장비에서 사용할 수 있는 필터가 없습니다.'), findsNothing);
     final focalY = tester.getTopLeft(find.text('초점거리')).dy;
-    final integrationField = find.descendant(
-      of: find.byType(IntegrationMinutesField),
-      matching: find.byType(TextField),
-    );
-    final filterDecorator = find.descendant(
-      of: filterField,
-      matching: find.byType(InputDecorator),
-    );
-    expect(
-      tester.getTopLeft(filterField).dy,
-      closeTo(tester.getTopLeft(integrationField).dy, 1),
-    );
-    expect(
-      tester.getSize(filterDecorator).height,
-      closeTo(tester.getSize(integrationField).height, 4),
-    );
     await tester.tap(filterField);
     await tester.pump();
-    final filterItem = find.widgetWithText(MenuItemButton, '듀얼밴드');
-    expect(filterItem, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.widgetWithText(CheckboxListTile, '내장 제품'), findsOneWidget);
+    expect(find.widgetWithText(CheckboxListTile, '외부 제품'), findsOneWidget);
+    expect(find.text('IR-cut · 내장'), findsOneWidget);
+    expect(find.text('Hα/OIII · 외부'), findsOneWidget);
+    expect(find.text('듀얼밴드'), findsNothing);
     expect(tester.getTopLeft(find.text('초점거리')).dy, focalY);
-    final menuRect = tester.getRect(filterItem);
-    expect(menuRect.top, greaterThanOrEqualTo(0));
-    expect(menuRect.bottom, lessThanOrEqualTo(960));
-    await tester.tap(filterItem);
+    await tester.tap(find.text('내장 제품'));
     await tester.pump();
-    expect(session.filter, '듀얼밴드');
+    await tester.tap(find.text('외부 제품'));
+    await tester.pump();
+    await tester.tap(find.text('적용'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(session.captureFilters!.map((filter) => filter.filterId), [_builtIn.filterId, _external.filterId]);
+    expect(find.text('✓ 외부 제품 · Hα/OIII · 외부'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a late filter load cannot replace the active equipment or another photo', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 960));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const firstEquipment = Equipment(id: 'a', name: '장비 A',
+        kind: EquipmentKind.smartTelescope, purpose: EquipmentPurpose.imaging);
+    const secondEquipment = Equipment(id: 'b', name: '장비 B',
+        kind: EquipmentKind.smartTelescope, purpose: EquipmentPurpose.imaging);
+    RegistrationSession photo(String id, String equipmentId) => RegistrationSession(
+      payload: PhotoRegistrationPayload(photoId: id, localPath: '$id.jpg', originalFilename: '$id.jpg',
+        exifInfo: ExifInfo.placeholder(filename: '$id.jpg').copyWith(equipmentId: equipmentId),
+        metadata: const PhotoMetadata(),
+      ),
+      selectedObject: _object,
+    );
+    final first = photo('first', 'a');
+    final second = photo('second', 'a');
+    addTearDown(first.disposeNotifiers);
+    addTearDown(second.disposeNotifiers);
+    final lateFirst = Completer<List<AvailableEquipmentFilter>>();
+    var readsForA = 0;
+    final filters = _Filters((id) async {
+      if (id == 'b') return const [_external];
+      if (readsForA++ == 0) return lateFirst.future;
+      return const [_builtIn];
+    });
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider<EquipmentRepository>.value(value: _Equipment(const [firstEquipment, secondEquipment])),
+        Provider<ObservationSiteRepository>.value(value: _Sites()),
+        Provider<AstroFilterRepository>.value(value: filters),
+        ChangeNotifierProvider<PhotoFirstRegistrationViewModel>.value(value: _Photos()),
+      ],
+      child: MaterialApp(theme: ThemeData(platform: TargetPlatform.windows),
+          home: PcPhotoRegistrationScreen(initialSessions: [first, second])),
+    ));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('equipment-first-a')));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(MenuItemButton, '장비 B'));
+    await tester.pump();
+    lateFirst.complete(const [_builtIn]);
+    await tester.pump();
+
+    Future<void> choose(String product) async {
+      final open = find.byKey(const Key('capture-filter-open'));
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(CheckboxListTile), findsOneWidget);
+      await tester.tap(find.widgetWithText(CheckboxListTile, product));
+      await tester.pump();
+      await tester.tap(find.text('적용'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await choose('외부 제품');
+    await tester.tap(find.text('second.jpg').first);
+    await tester.pump();
+    await choose('내장 제품');
+    await tester.tap(find.text('first.jpg').first);
+    await tester.pump();
+    expect(find.text('✓ 외부 제품 · Hα/OIII · 외부'), findsOneWidget);
+    expect(first.captureFilters!.single.filterId, _external.filterId);
+    expect(second.captureFilters!.single.filterId, _builtIn.filterId);
   });
 }

@@ -511,6 +511,7 @@ class _GalleryDetailScreenState extends State<GalleryDetailScreen>
       stackNum: existing?.stackNum,
       singleExpSec: existing?.singleExpSec,
       filter: existing?.filter,
+      captureFilters: existing?.captureFilters,
       imageWidth: existing?.imageWidth,
       imageHeight: existing?.imageHeight,
       ownerNameJson: existing?.ownerNameJson,
@@ -1272,7 +1273,11 @@ class _ViewBody extends StatelessWidget {
             _FieldRow(label: '스택 수', value: '${record.exif!.stackNum!}장'),
           if (record.exif?.singleExpSec?.isNotEmpty == true)
             _FieldRow(label: '1장 노출', value: record.exif!.singleExpSec!),
-          if (record.exif?.filter?.isNotEmpty == true)
+          if (record.exif?.captureFilters case final filters?) ...[
+            if (filters.isEmpty) const _FieldRow(label: '필터', value: '미사용'),
+            for (final filter in filters)
+              _FieldRow(label: '필터', value: filter.displayLabel),
+          ] else if (record.exif?.filter?.isNotEmpty == true)
             _FieldRow(label: '필터', value: record.exif!.filter!),
         ],
       ),

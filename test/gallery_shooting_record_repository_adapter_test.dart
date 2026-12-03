@@ -1,5 +1,6 @@
 import 'package:astro_journal/core/constants/catalog_type.dart';
 import 'package:astro_journal/data/datasources/gallery_record_link_datasource.dart';
+import 'package:astro_journal/data/models/capture_filters_field.dart';
 import 'package:astro_journal/data/models/catalog_candidate.dart';
 import 'package:astro_journal/data/models/catalog_object.dart';
 import 'package:astro_journal/data/models/exif_info.dart';
@@ -618,6 +619,54 @@ void main() {
       expect(drain.calls, 2);
     },
   );
+
+  test('legacy snapshots are not exported by memo edits; deliberate edits are queued', () async {
+    const selections = [
+      {
+        'source': 'external',
+        'filterId': '12345678-1234-1234-1234-123456789abc',
+        'filterType': 'Hα/OIII',
+        'productNameSnapshot': 'Original',
+      },
+    ];
+    final filters = CaptureFiltersField.fromMap({'capture_filters': selections}).value;
+    final outbox = _FakeOutbox();
+    final local = _local('local-1', 'M42', capturedAt).copyWith(
+      exif: ExifInfo.placeholder(filename: 'legacy.jpg').copyWith(
+        filter: 'Legacy LP',
+        captureFilters: filters,
+      ),
+    );
+    final item = _item('record-1', 'sha-1', 'M42', capturedAt).copyWith(
+      captureFilters: const CaptureFiltersField.present(null),
+    );
+    final result = harness(
+      snapshot: _remoteSnapshot([item]),
+      local: [local],
+      links: const {'record-1': 'local-1'},
+      outbox: outbox,
+    );
+    final record = (await result.adapter.getAll()).single;
+    expect(record.exif!.captureFilters, hasLength(1));
+    // A stale detail form with a different snapshot is not a filter edit.
+    await result.adapter.update(record.copyWith(
+      memo: 'Only memo',
+      exif: record.exif!.copyWith(clearCaptureFilters: true),
+    ));
+    expect(outbox.patches.single.fields, {'memo': 'Only memo'});
+    final localAfterMemo = await result.local.getById(local.id);
+    expect(localAfterMemo!.exif!.filter, 'Legacy LP');
+    expect(localAfterMemo.exif!.captureFilters, hasLength(1));
+
+    final empty = record.copyWith(memo: 'Only memo', exif: record.exif!.copyWith(captureFilters: []));
+    await result.adapter.update(empty, captureFiltersEdited: true);
+    expect(outbox.patches.last.fields, {'capture_filters': []});
+    await result.adapter.update(
+      empty.copyWith(exif: empty.exif!.copyWith(captureFilters: filters)),
+      captureFiltersEdited: true,
+    );
+    expect(outbox.patches.last.fields, {'capture_filters': selections});
+  });
 
   test('linked record location queues name and coordinates together', () async {
     final outbox = _FakeOutbox();

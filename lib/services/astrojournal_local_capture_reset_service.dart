@@ -47,7 +47,9 @@ class AstroJournalLocalCaptureResetService
       await txn.delete(DatabaseConstants.tablePhotoObjects);
       await txn.delete(DatabaseConstants.tableShootingRecords);
       await txn.delete(DatabaseConstants.tablePhotos);
-      await txn.delete(DatabaseConstants.tableSyncOutbox);
+      // Only capture operations belong to this reset, not equipment data.
+      await txn.delete(DatabaseConstants.tableSyncOutbox,
+        where: 'operation_type != ?', whereArgs: ['FILTER_MUTATION']);
       await txn.delete(DatabaseConstants.tableGalleryCache);
       await txn.update(DatabaseConstants.tableCelestialObjects, {
         DatabaseConstants.colCaptured: 0,

@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:astro_journal/data/models/backend_upload_result.dart';
+import 'package:astro_journal/data/models/capture_filters_field.dart';
 import 'package:astro_journal/data/models/exif_info.dart';
 import 'package:astro_journal/data/models/shooting_record.dart';
 import 'package:astro_journal/services/tc_backend_settings_service.dart';
@@ -232,6 +233,61 @@ void main() {
     expect(uploadCount, 2);
     expect(createBodies.map((body) => body['upload_job_id']), jobIds);
     expect(createBodies.map((body) => body['file_id']), [178, 178]);
+  });
+
+  test('record POST distinguishes selected filters, empty selection and unconfirmed replay', () async {
+    await settings.save(const TcBackendSettings(baseUrl: 'https://backend.example', enabled: true));
+    const selected = [
+      {
+        'source': 'built_in',
+        'filterId': '11111111-1111-4111-8111-111111111111',
+        'filterType': 'IR-cut',
+        'productNameSnapshot': 'Internal',
+      },
+      {
+        'source': 'external',
+        'filterId': '22222222-2222-4222-8222-222222222222',
+        'filterType': 'Hα/OIII',
+        'productNameSnapshot': 'External',
+      },
+    ];
+    final bodies = <Map<String, dynamic>>[];
+    final service = TcBackendUploadService(
+      settingsService: settings,
+      client: MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        bodies.add(body);
+        final replay = body['client_record_id'] == 'selected';
+        // A duplicate client_record_id returns the original snapshot, not
+        // the newer request body.
+        return http.Response(
+          jsonEncode({
+            'record_id': 'server-record',
+            'revision': 2,
+            if (body['client_record_id'] != 'old-server')
+              'capture_filters': replay ? selected : body['capture_filters'],
+          }),
+          201,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    Future<ObservationRecordResult> send(String key, List<Object?> value) {
+      final filters = CaptureFiltersField.fromMap({'capture_filters': value}).value;
+      final exif = ExifInfo.placeholder(filename: 'sample.jpg').copyWith(captureFilters: filters);
+      return service.createObservationRecord(record().copyWith(exif: exif), 178, clientRecordId: key);
+    }
+    final created = await send('selected', selected);
+    final replay = await send('selected', []);
+    final noFilters = await send('empty', []);
+    final oldServer = await send('old-server', selected);
+    expect(created.backendRecordId, 'server-record');
+    expect(created.revision, 2);
+    expect(created.captureFiltersConfirmed, isTrue);
+    expect(replay.captureFiltersConfirmed, isFalse);
+    expect(noFilters.captureFiltersConfirmed, isTrue);
+    expect(oldServer.captureFiltersConfirmed, isFalse);
+    expect(bodies.map((body) => body['capture_filters']), [selected, [], [], selected]);
   });
 
   test('stage create forwards client_record_id and optional upload_job_id', () async {

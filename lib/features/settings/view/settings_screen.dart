@@ -5,14 +5,18 @@ import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../data/repositories/astro_filter_repository.dart';
+import '../../../data/repositories/equipment_repository.dart';
 import '../../../features/home/viewmodel/home_view_model.dart';
 import '../../../services/backup_service.dart';
 import '../../../services/recommendation_settings_service.dart';
+import '../../../services/tc_backend_equipment_service.dart';
 import '../viewmodel/equipment_view_model.dart';
 import '../viewmodel/settings_view_model.dart';
 import '../widgets/tc_backend_settings_section.dart';
 import '../widgets/astrojournal_reset_section.dart';
 import 'equipment_list_screen.dart';
+import 'external_filter_management_screen.dart';
 import 'observation_site_list_screen.dart';
 import 'recommendation_settings_screen.dart';
 
@@ -95,44 +99,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
-        body: Column(children: [
-          if (viewModel.isLoading)
-            const LinearProgressIndicator(minHeight: 2),
-          Expanded(child: TabBarView(children: [
-            _pcSection(
-              const _SectionHeader(title: '추천 필터', icon: Icons.stars_outlined),
-              _RecommendationSection(),
+        body: Column(
+          children: [
+            if (viewModel.isLoading)
+              const LinearProgressIndicator(minHeight: 2),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  _pcSection(
+                    const _SectionHeader(
+                      title: '추천 필터',
+                      icon: Icons.stars_outlined,
+                    ),
+                    _RecommendationSection(),
+                  ),
+                  _pcSection(
+                    const _SectionHeader(
+                      title: '관측지 관리',
+                      icon: Icons.location_on_outlined,
+                    ),
+                    _ObservationSiteSection(),
+                  ),
+                  _pcSection(
+                    const _SectionHeader(
+                      title: '장비 관리',
+                      icon: Icons.camera_alt_outlined,
+                    ),
+                    _EquipmentSection(),
+                  ),
+                  _pcSection(
+                    const _SectionHeader(
+                      title: '서비스 연결',
+                      icon: Icons.cloud_outlined,
+                    ),
+                    const TcBackendSettingsSection(),
+                  ),
+                  _pcSection(
+                    const _SectionHeader(
+                      title: '백업 / 가져오기',
+                      icon: Icons.backup_outlined,
+                    ),
+                    _BackupSection(),
+                  ),
+                  _pcSection(
+                    const _SectionHeader(
+                      title: '초기화',
+                      icon: Icons.delete_sweep_outlined,
+                    ),
+                    const AstroJournalResetSection(),
+                  ),
+                ],
+              ),
             ),
-            _pcSection(
-              const _SectionHeader(title: '관측지 관리', icon: Icons.location_on_outlined),
-              _ObservationSiteSection(),
-            ),
-            _pcSection(
-              const _SectionHeader(title: '장비 관리', icon: Icons.camera_alt_outlined),
-              _EquipmentSection(),
-            ),
-            _pcSection(
-              const _SectionHeader(title: '서비스 연결', icon: Icons.cloud_outlined),
-              const TcBackendSettingsSection(),
-            ),
-            _pcSection(
-              const _SectionHeader(title: '백업 / 가져오기', icon: Icons.backup_outlined),
-              _BackupSection(),
-            ),
-            _pcSection(
-              const _SectionHeader(title: '초기화', icon: Icons.delete_sweep_outlined),
-              const AstroJournalResetSection(),
-            ),
-          ])),
-        ]),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _pcSection(Widget header, Widget body) => ListView(
-    padding: const EdgeInsets.all(16),
-    children: [header, body],
-  );
+  Widget _pcSection(Widget header, Widget body) =>
+      ListView(padding: const EdgeInsets.all(16), children: [header, body]);
 }
 
 // ──────────────────────────────────────────────
@@ -179,33 +205,74 @@ class _SectionHeader extends StatelessWidget {
 class _EquipmentSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
+    final filters = context.read<AstroFilterRepository?>();
+    final equipmentRepository = context.read<EquipmentRepository?>();
+    final equipmentRemote = context.read<EquipmentRemoteApi?>();
+
     return _SettingsCard(
-      child: ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: const Icon(
-          Icons.camera_alt_outlined,
-          color: AppColors.textSecondary,
-        ),
-        title: const Text(
-          '장비 등록·관리',
-          style: TextStyle(color: AppColors.textPrimary),
-        ),
-        subtitle: const Text(
-          '촬영·안시 장비 및 아이피스',
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-        ),
-        trailing: const Icon(
-          Icons.chevron_right,
-          color: AppColors.textSecondary,
-        ),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => ChangeNotifierProvider.value(
-              value: context.read<EquipmentViewModel>(),
-              child: const EquipmentListScreen(),
+      child: Column(
+        children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(
+              Icons.camera_alt_outlined,
+              color: AppColors.textSecondary,
+            ),
+            title: const Text(
+              '장비 등록·관리',
+              style: TextStyle(color: AppColors.textPrimary),
+            ),
+            subtitle: const Text(
+              '촬영·안시 장비 및 아이피스',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right,
+              color: AppColors.textSecondary,
+            ),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => ChangeNotifierProvider.value(
+                  value: context.read<EquipmentViewModel>(),
+                  child: const EquipmentListScreen(),
+                ),
+              ),
             ),
           ),
-        ),
+          if (filters != null &&
+              equipmentRepository != null &&
+              equipmentRemote != null) ...[
+            const Divider(color: AppColors.textSecondary, height: 1),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(
+                Icons.filter_alt_outlined,
+                color: AppColors.textSecondary,
+              ),
+              title: const Text(
+                '외부 필터 관리',
+                style: TextStyle(color: AppColors.textPrimary),
+              ),
+              subtitle: const Text(
+                '공용 외부 필터 등록·수정·삭제 및 연결 장비 확인',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+              ),
+              trailing: const Icon(
+                Icons.chevron_right,
+                color: AppColors.textSecondary,
+              ),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => ExternalFilterManagementScreen(
+                    repository: filters,
+                    equipmentRepository: equipmentRepository,
+                    equipmentRemote: equipmentRemote,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

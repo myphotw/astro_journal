@@ -1,5 +1,6 @@
 import '../../core/constants/analysis_status.dart';
 import '../../services/metadata_format.dart';
+import 'capture_filters_field.dart';
 import 'exif_info.dart';
 import 'gallery_item.dart';
 import 'plate_solve_queue.dart';
@@ -48,6 +49,8 @@ class GalleryObservationProjection {
     this.integrationSecondsPresent = false,
     this.address,
     this.addressPresent = false,
+    this.captureFilters = const CaptureFiltersField.absent(),
+    this.captureFiltersPreviouslyConfirmed = false,
     this.targetName,
     this.originalFilename,
     this.mimeType,
@@ -81,6 +84,8 @@ class GalleryObservationProjection {
   final bool integrationSecondsPresent;
   final String? address;
   final bool addressPresent;
+  final CaptureFiltersField captureFilters;
+  final bool captureFiltersPreviouslyConfirmed;
   final String? targetName;
   final String syncState;
   final String? originalFilename;
@@ -118,6 +123,8 @@ class GalleryObservationProjection {
     integrationSecondsPresent: item.integrationSecondsPresent,
     address: item.address,
     addressPresent: item.addressPresent,
+    captureFilters: item.captureFilters,
+    captureFiltersPreviouslyConfirmed: item.captureFiltersPreviouslyConfirmed,
     targetName:
         resolvedTargetName ??
         item.catalogObjectId.ifNotEmpty ??
@@ -127,7 +134,10 @@ class GalleryObservationProjection {
     mimeType: item.mimeType,
   );
 
-  ShootingRecord toShootingRecord({ShootingRecord? localRecord}) {
+  ShootingRecord toShootingRecord({
+    ShootingRecord? localRecord,
+    bool captureFiltersAcknowledged = false,
+  }) {
     final filename = originalFilename ?? localRecord?.originalFilename ?? '';
     final baseExif =
         localRecord?.exif ?? ExifInfo.placeholder(filename: filename);
@@ -183,6 +193,14 @@ class GalleryObservationProjection {
       stackNum: baseExif.stackNum,
       singleExpSec: baseExif.singleExpSec,
       filter: baseExif.filter,
+      captureFilters: captureFilters.isPresent &&
+              (captureFilters.value != null ||
+                  localRecord == null ||
+                  captureFiltersPreviouslyConfirmed ||
+                  captureFiltersAcknowledged ||
+                  backendRecordIdFromRemoteLocalId(localRecord.id) == backendRecordId)
+          ? captureFilters.value
+          : baseExif.captureFilters,
       imageWidth: baseExif.imageWidth,
       imageHeight: baseExif.imageHeight,
       ownerNameJson: baseExif.ownerNameJson,

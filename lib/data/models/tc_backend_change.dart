@@ -12,6 +12,7 @@ class TcBackendChange {
     this.currentResourceState,
     this.currentRevision,
     this.cursor,
+    this.tombstone = false,
   });
 
   final String resourceType;
@@ -22,6 +23,7 @@ class TcBackendChange {
   final TcBackendResourceState? currentResourceState;
   final int? currentRevision;
   final String? cursor;
+  final bool tombstone;
 
   bool get isGalleryVisibility => resourceType == 'AstroGalleryVisibility';
 

@@ -6,6 +6,7 @@ import '../../services/app_logger.dart';
 import '../../services/metadata_format.dart';
 import '../../services/tc_backend_sync_coordinator.dart';
 import '../datasources/gallery_record_link_datasource.dart';
+import '../models/capture_filters_field.dart';
 import '../models/catalog_object.dart';
 import '../models/gallery_item.dart';
 import '../models/gallery_observation_projection.dart';
@@ -124,6 +125,7 @@ class GalleryShootingRecordRepositoryAdapter
     final localById = {for (final record in local) record.id: record};
     final matchedLocalIds = <String>{};
     final projected = <ShootingRecord>[];
+    final filterAcknowledgements = await _captureFilterAcknowledgements();
 
     for (final item in snapshot.items) {
       if (await _removalRevision(item.backendRecordId) != null) {
@@ -144,7 +146,11 @@ class GalleryShootingRecordRepositoryAdapter
       projected.add(
         _projectionMapper
             .toProjection(item, catalog: catalog)
-            .toShootingRecord(localRecord: localRecord),
+            .toShootingRecord(
+              localRecord: localRecord,
+              captureFiltersAcknowledged:
+                  filterAcknowledgements.contains(item.backendRecordId),
+            ),
       );
     }
 
@@ -226,9 +232,16 @@ class GalleryShootingRecordRepositoryAdapter
       if (item == null) return current ?? localRecord;
       if (item.backendRecordId != backendRecordId) return current ?? localRecord;
       final catalog = await _catalogRepository.getAll(listOnly: true);
+      final filterAcknowledgements = await _captureFilterAcknowledgements(
+        backendRecordId: backendRecordId,
+      );
       final detailed = _projectionMapper
           .toProjection(item, catalog: catalog)
-          .toShootingRecord(localRecord: localRecord);
+          .toShootingRecord(
+            localRecord: localRecord,
+            captureFiltersAcknowledged:
+                filterAcknowledgements.contains(backendRecordId),
+          );
       _lastRemoteRecords = {..._lastRemoteRecords, detailed.id: detailed};
       return detailed;
     }
@@ -241,6 +254,13 @@ class GalleryShootingRecordRepositoryAdapter
       if (entry.value == localRecordId) return entry.key;
     }
     return null;
+  }
+
+  Future<Set<String>> _captureFilterAcknowledgements({String? backendRecordId}) async {
+    final links = _linkDataSource;
+    if (links is! GalleryCaptureFilterAcknowledgements) return const {};
+    return (links as GalleryCaptureFilterAcknowledgements)
+        .confirmedCaptureFilterRecords(backendRecordId: backendRecordId);
   }
 
   @override
@@ -279,17 +299,46 @@ class GalleryShootingRecordRepositoryAdapter
   }
 
   @override
-  Future<void> update(ShootingRecord record) async {
+  Future<void> update(
+    ShootingRecord record, {
+    bool captureFiltersEdited = false,
+  }) async {
     final previous = _lastRemoteRecords[record.id];
+    var localWrite = record;
+    if (previous != null && !captureFiltersEdited) {
+      // General edits can originate from a stale detail form. Keep the
+      // locally stored legacy snapshot (not an incidental remote projection).
+      final storedExif = (await _localRepository.getById(record.id))?.exif;
+      if (storedExif != null) {
+        localWrite = record.copyWith(
+          exif: (record.exif ?? storedExif).copyWith(
+            filter: storedExif.filter,
+            clearFilter: storedExif.filter == null,
+            captureFilters: storedExif.captureFilters,
+            clearCaptureFilters: storedExif.captureFilters == null,
+          ),
+        );
+      }
+    }
     if (_isRemoteOnly(record.id)) {
       // Remote canonical rows still need a durable local projection for local
       // EXIF metadata that is not part of the ObservationRecord API.
       // ShootingRecord.toMap intentionally omits transient backend identifiers.
-      await _localRepository.save(record);
+      await _localRepository.save(localWrite);
     } else {
-      await _localRepository.update(record);
+      await _localRepository.update(localWrite);
     }
-    _lastRemoteRecords = {..._lastRemoteRecords, record.id: record};
+    _lastRemoteRecords = {
+      ..._lastRemoteRecords,
+      record.id: previous != null && !captureFiltersEdited
+          ? record.copyWith(
+              exif: record.exif?.copyWith(
+                captureFilters: previous.exif?.captureFilters,
+                clearCaptureFilters: previous.exif?.captureFilters == null,
+              ) ?? previous.exif,
+            )
+          : record,
+    };
     if (previous == null || previous.backendRecordId == null) {
       _onRecordsChanged?.call();
       return;
@@ -330,6 +379,15 @@ class GalleryShootingRecordRepositoryAdapter
     }
     if (previous.exif?.address != record.exif?.address) {
       fields['address'] = record.exif?.address;
+    }
+    if (captureFiltersEdited &&
+        record.exif != null &&
+        !CaptureFiltersField.sameValues(
+          previous.exif?.captureFilters,
+          record.exif?.captureFilters,
+        )) {
+      fields[CaptureFiltersField.key] =
+          CaptureFiltersField.present(record.exif?.captureFilters).toWire();
     }
     await _queuePatch(record, fields);
     _onRecordsChanged?.call();
@@ -416,7 +474,10 @@ class GalleryShootingRecordRepositoryAdapter
         record.backendRevision == null) {
       return;
     }
-    await _galleryRepository.applyLocalPatch(record.backendRecordId!, fields);
+    // Keep the authoritative Gallery field until the server echoes the
+    // mutation; optimistic values must not look like server confirmation.
+    final optimistic = {...fields}..remove(CaptureFiltersField.key);
+    await _galleryRepository.applyLocalPatch(record.backendRecordId!, optimistic);
     await _syncOutboxRepository?.enqueueRecordPatch(
       backendRecordId: record.backendRecordId!,
       expectedRevision: record.backendRevision!,

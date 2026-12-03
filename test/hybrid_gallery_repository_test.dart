@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:astro_journal/data/datasources/gallery_cache_local_datasource.dart';
 import 'package:astro_journal/data/datasources/remote_gallery_datasource.dart';
+import 'package:astro_journal/data/models/capture_filters_field.dart';
 import 'package:astro_journal/data/models/gallery_item.dart';
 import 'package:astro_journal/data/models/plate_solve_queue.dart';
 import 'package:astro_journal/data/models/plate_solve_result.dart';
@@ -45,6 +46,39 @@ void main() {
     expect(remote.galleryCalls, 1);
     expect(cache.entries['astro:gallery:list'], isNotNull);
     expect(cache.entries['astro:gallery:full_snapshot']?.cachedAt, now);
+  });
+
+  test('filter Pull keeps list and detail aligned and preserves omission versus null', () async {
+    final subject = repository();
+    final original = _item('shared');
+    final selected = CaptureFiltersField.fromMap(const {
+      'capture_filters': [
+        {
+          'source': 'external',
+          'filterId': '12345678-1234-1234-1234-123456789abc',
+          'filterType': 'SII/OIII',
+          'productNameSnapshot': 'At capture',
+        },
+      ],
+    });
+    final id = original.backendRecordId;
+    await subject.upsertPulledItem(original.copyWith(revision: 2, captureFilters: selected));
+    remote.items = [original.copyWith(revision: 3)]; // Older server omits the key.
+    remote.detail = original.copyWith(revision: 3);
+    expect((await subject.getAll(forceRefresh: true)).single.captureFilters.toWire(), selected.toWire());
+    expect((await subject.getById(id, forceRefresh: true))!.captureFilters.toWire(), selected.toWire());
+    await subject.upsertPulledItem(original.copyWith(
+      revision: 4,
+      captureFilters: const CaptureFiltersField.present(null),
+    ));
+    final list = (await subject.getCachedSnapshot()).items.single;
+    final detail = cache.entries['astro:gallery:detail:$id']!;
+    final cachedDetail = GalleryItem.fromJson(jsonDecode(detail.payloadJson) as Map<String, dynamic>);
+    for (final item in [list, cachedDetail]) {
+      expect(item.captureFilters.isPresent, isTrue);
+      expect(item.captureFilters.value, isNull);
+      expect(item.captureFiltersPreviouslyConfirmed, isTrue);
+    }
   });
 
   test(

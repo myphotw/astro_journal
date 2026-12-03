@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import '../../../core/constants/detect_method.dart';
+import '../../../data/models/astro_filter.dart';
+import '../../../data/models/capture_filter_snapshot.dart';
 import '../../../data/models/catalog_object.dart';
 import '../../../data/models/exif_info.dart';
 import '../../../data/models/plate_solve_result.dart';
@@ -85,6 +87,7 @@ class RegistrationSession {
   DateTime? capturedAt;
   String? equipment;
   String? equipmentId;
+  bool _equipmentEdited = false;
   int? stackNum;
 
   /// 숫자만 (UI 입력값).
@@ -93,6 +96,45 @@ class RegistrationSession {
   /// 적분시간(분) 숫자 문자열.
   String? totalExpMinutesDigits;
   String? filter;
+  List<CaptureFilterSnapshot>? _captureFilters;
+  String? _filterEquipmentId;
+  bool _filtersRemovedOnEquipmentChange = false;
+
+  List<CaptureFilterSnapshot>? get captureFilters => _captureFilters;
+
+  bool get captureFiltersNeedReview => _filtersRemovedOnEquipmentChange ||
+      (_captureFilters?.isNotEmpty == true && _filterEquipmentId != equipmentId);
+
+  void selectEquipment(String? id, String? name) {
+    _equipmentEdited = true;
+    equipmentId = id;
+    equipment = name;
+  }
+
+  /// An empty list records explicit non-use; null is reserved for no decision.
+  void setCaptureFilters(Iterable<CaptureFilterSnapshot> selection) {
+    _captureFilters = List.unmodifiable(selection);
+    _filterEquipmentId = equipmentId;
+    _filtersRemovedOnEquipmentChange = false;
+  }
+
+  /// A shared external filter may remain selected across equipment changes.
+  /// A partial cache cannot establish that a filter is no longer available.
+  void reconcileCaptureFilters(
+    Iterable<AvailableEquipmentFilter> available, {
+    required bool complete,
+  }) {
+    final selection = _captureFilters;
+    if (selection == null || selection.isEmpty || _filterEquipmentId == equipmentId) return;
+    final keys = {for (final filter in available) (filter.source, filter.filterId)};
+    final retained = selection.where((filter) => keys.contains(filter.key)).toList();
+    if (!complete && retained.length != selection.length) return;
+    _filterEquipmentId = equipmentId;
+    if (retained.length != selection.length) {
+      _captureFilters = retained.isEmpty ? null : List.unmodifiable(retained);
+      _filtersRemovedOnEquipmentChange = true;
+    }
+  }
   String? isoDigits;
   String? fstopDigits;
   String? focalDigits;
@@ -118,10 +160,12 @@ class RegistrationSession {
 
   void _seedFromExif(ExifInfo exif) {
     capturedAt ??= MaterialDateTimePickerField.tryParse(exif.date);
-    if (equipment == null || equipment!.trim().isEmpty) {
-      equipment = exif.equipment.trim().isEmpty ? null : exif.equipment.trim();
+    if (!_equipmentEdited) {
+      if (equipment == null || equipment!.trim().isEmpty) {
+        equipment = exif.equipment.trim().isEmpty ? null : exif.equipment.trim();
+      }
+      equipmentId ??= exif.equipmentId;
     }
-    equipmentId ??= exif.equipmentId;
     // The capture location is entered separately; never seed it from EXIF.
     stackNum ??= exif.stackNum;
     if (singleExpSecDigits == null || singleExpSecDigits!.isEmpty) {
@@ -131,7 +175,7 @@ class RegistrationSession {
       totalExpMinutesDigits =
           MetadataFormat.minutesNumberFromDisplay(exif.exposure);
     }
-    if (filter == null || filter!.isEmpty) {
+    if (_captureFilters == null && (filter == null || filter!.isEmpty)) {
       filter = exif.filter;
     }
     if (isoDigits == null || isoDigits!.isEmpty) {
@@ -213,6 +257,7 @@ class RegistrationSession {
       singleExpSec: (single == null || single.isEmpty) ? null : '$single초',
       totalExpSec: totalExp,
       filter: _v(filter),
+      captureFilters: _captureFilters,
       iso: (iso == null || iso.isEmpty) ? null : 'ISO $iso',
       fstop: (fstop == null || fstop.isEmpty) ? null : 'f/$fstop',
       focal: (focal == null || focal.isEmpty) ? null : '$focal mm',

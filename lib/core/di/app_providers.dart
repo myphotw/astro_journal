@@ -13,6 +13,8 @@ import '../../data/repositories/equipment_repository.dart';
 import '../../data/repositories/equipment_repository_impl.dart';
 import '../../data/datasources/gallery_cache_local_datasource.dart';
 import '../../data/datasources/catalog_favorite_cache_data_source.dart';
+import '../../data/datasources/astro_filter_local_datasource.dart';
+import '../../data/repositories/astro_filter_repository.dart';
 import '../../data/datasources/common_file_link_datasource.dart';
 import '../../data/datasources/gallery_record_link_datasource.dart';
 import '../../data/datasources/sync_checkpoint_datasource.dart';
@@ -103,6 +105,8 @@ import '../../services/tc_backend_sync_gate.dart';
 import '../../services/tc_backend_observation_site_service.dart';
 import '../../services/observation_site_sync_coordinator.dart';
 import '../../services/tc_backend_equipment_service.dart';
+import '../../services/tc_backend_filter_service.dart';
+import '../../services/astro_filter_sync_handler.dart';
 import '../../services/equipment_sync_coordinator.dart';
 import '../../services/tc_backend_multi_night_framing_service.dart';
 import '../../services/multi_night_framing_sync_coordinator.dart';
@@ -230,13 +234,17 @@ class AppProviders {
       settingsService: tcBackendSettingsService,
       authHeaders: tcBackendAuthHeaders,
     );
+    void Function()? resumeFilterPush;
     final equipmentSyncCoordinator = EquipmentSyncCoordinator(
       remoteApi: equipmentRemoteApi,
       localDataSource: equipmentLocalDataSource,
       settingsService: tcBackendSettingsService,
       syncGate: syncGate,
       scheduleDrain: scheduleTcBackendDrainWithTimer,
-      onCollectionChanged: () => refreshEquipmentCollection(),
+      onCollectionChanged: () async {
+        await refreshEquipmentCollection();
+        resumeFilterPush?.call();
+      },
       onEquipmentConditionsChanged: () => observationContextInvalidator
           .invalidate(ObservationContextChange.equipment),
     );
@@ -285,6 +293,16 @@ class AppProviders {
       localCaptureReset,
       syncGate,
     );
+    final filterLocal = AstroFilterLocalDataSource();
+    final filterApi = TcBackendFilterService(
+      settings: tcBackendSettingsService,
+      authHeaders: tcBackendAuthHeaders,
+    );
+    final filterSync = AstroFilterSyncHandler(
+      remote: filterApi, local: filterLocal, equipment: equipmentLocalDataSource,
+      equipmentRemote: equipmentRemoteApi, outbox: syncOutboxRepository,
+      syncGate: syncGate,
+    );
     final syncCoordinator = TcBackendSyncCoordinator(
       syncOutboxRepository,
       shootingRecordRepository,
@@ -296,6 +314,14 @@ class AppProviders {
           .reconcileObject(catalogObjectId, includeRemote: false),
       syncGate: syncGate,
       scheduleDrain: scheduleTcBackendDrainWithTimer,
+      filterSync: filterSync,
+    );
+    resumeFilterPush = () => unawaited(filterLocal.hasQueuedOperations().then((queued) {
+      if (queued) syncCoordinator.requestFilterDrain();
+    }).catchError((Object _) {}));
+    final filterRepository = AstroFilterRepository(
+      filterLocal, syncOutboxRepository, remote: filterApi,
+      schedulePush: syncCoordinator.requestFilterDrain,
     );
     final syncCheckpoints = GalleryCacheSyncCheckpointDataSource(galleryCache);
     late Future<void> Function() refreshAfterPull;
@@ -318,6 +344,7 @@ class AppProviders {
       equipmentChangeApplier: equipmentSyncCoordinator.applyChange,
       multiNightFramingChangeApplier:
           multiNightFramingSyncCoordinator.applyChange,
+      filterSync: filterSync,
     );
     final galleryIncrementalRefresh = GalleryIncrementalRefreshService(
       pull: pullSyncCoordinator,
@@ -638,6 +665,8 @@ class AppProviders {
       Provider<SyncOutboxRepository>.value(value: syncOutboxRepository),
       Provider<SyncCheckpointDataSource>.value(value: syncCheckpoints),
       Provider<TcBackendSyncGate>.value(value: syncGate),
+      Provider<TcBackendFilterService>.value(value: filterApi),
+      Provider<AstroFilterRepository>.value(value: filterRepository),
       Provider<AstroJournalResetApi>.value(value: resetApi),
       Provider<AstroJournalLocalCaptureReset>.value(value: localCaptureReset),
       Provider<AstroJournalCaptureResetCoordinator>.value(
